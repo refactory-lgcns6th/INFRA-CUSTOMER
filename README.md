@@ -47,6 +47,12 @@
 5. 본체 2차: `terraform.tfvars`에 `install_k8s_addons = true` → `terraform apply`
 6. `terraform output kubeconfig_command`로 kubectl 연결.
 
+## GitHub 설정 (현재)
+
+- Environment `customer`: main 브랜치에서만 배포 가능. apply 역할은 이 Environment에서만 쓸 수 있다(OIDC 조건).
+- apply는 main 병합 후 Actions → terraform → **Run workflow**를 직접 눌렀을 때만 돈다.
+- 비공개 레포라 지금 org 요금제(무료)에서는 브랜치 보호와 Environment 승인자 지정이 적용되지 않는다. 레포를 public으로 바꾸거나 Team 요금제가 되면 켠다.
+
 ## 계정 연결 전에도 되는 것
 
 PR마다 `terraform fmt`, `validate`, `tflint`가 돈다(AWS 접속 없음). plan·apply 작업은 변수가 비어 있으면 건너뛴다.
