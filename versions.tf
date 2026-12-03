@@ -1,0 +1,51 @@
+terraform {
+  required_version = ">= 1.10.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.80"
+    }
+    helm = {
+      source  = "hashicorp/helm"
+      version = "~> 2.16"
+    }
+  }
+}
+
+provider "aws" {
+  region  = var.region
+  profile = var.aws_profile != "" ? var.aws_profile : null
+
+  default_tags {
+    tags = {
+      Project   = var.project
+      Customer  = var.customer
+      ManagedBy = "terraform"
+      Repo      = "refactory-lgcns6th/INFRA-CUSTOMER"
+    }
+  }
+}
+
+# 클러스터가 만들어진 뒤 add-on(Helm) 설치에 쓴다
+provider "helm" {
+  kubernetes {
+    host                   = module.eks.cluster_endpoint
+    cluster_ca_certificate = base64decode(module.eks.cluster_certificate_authority_data)
+    exec {
+      api_version = "client.authentication.k8s.io/v1beta1"
+      command     = "aws"
+      args = concat(
+        ["eks", "get-token", "--cluster-name", module.eks.cluster_name, "--region", var.region],
+        var.aws_profile != "" ? ["--profile", var.aws_profile] : []
+      )
+    }
+  }
+}
+
+data "aws_caller_identity" "current" {}
+
+locals {
+  name       = "${var.project}-${var.customer}"
+  account_id = data.aws_caller_identity.current.account_id
+}

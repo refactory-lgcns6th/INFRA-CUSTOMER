@@ -1,0 +1,48 @@
+# 사내 DB: 같은 14개 논리 테이블(중앙 미러, CENTRAL 행은 읽기 전용)
+#        + 거래 7개 표 + 업무 모듈 + 대화·메일·법령 벡터
+# pgvector는 RDS PostgreSQL 기본 제공. 앱 마이그레이션에서 CREATE EXTENSION vector; 로 켠다.
+resource "aws_security_group" "db" {
+  name        = "${local.name}-db"
+  description = "Customer PostgreSQL: only from EKS nodes"
+  vpc_id      = module.vpc.vpc_id
+
+  ingress {
+    description     = "PostgreSQL from EKS nodes"
+    from_port       = 5432
+    to_port         = 5432
+    protocol        = "tcp"
+    security_groups = [module.eks.node_security_group_id]
+  }
+}
+
+resource "aws_db_instance" "this" {
+  identifier = "${local.name}-db"
+
+  engine         = "postgres"
+  engine_version = var.db_engine_version
+  instance_class = var.db_instance_class
+
+  allocated_storage     = var.db_allocated_storage
+  max_allocated_storage = var.db_allocated_storage * 5
+  storage_type          = "gp3"
+  storage_encrypted     = true
+
+  db_name                     = "venfit"
+  username                    = "venfit_admin"
+  manage_master_user_password = true
+
+  db_subnet_group_name   = module.vpc.database_subnet_group_name
+  vpc_security_group_ids = [aws_security_group.db.id]
+  publicly_accessible    = false
+  multi_az               = false
+
+  backup_retention_period = 7
+  deletion_protection     = var.db_deletion_protection
+
+  skip_final_snapshot       = false
+  final_snapshot_identifier = "${local.name}-db-final"
+  copy_tags_to_snapshot     = true
+
+  auto_minor_version_upgrade   = true
+  performance_insights_enabled = false
+}

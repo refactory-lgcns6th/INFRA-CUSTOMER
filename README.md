@@ -1,0 +1,65 @@
+# INFRA-CUSTOMER
+
+**사내 설치형 벤핏** 인프라(Terraform). 고객사 계정에 설치하는 구성이다.
+프로젝트에서는 부트캠프 AWS 계정(IAM 사용자)을 **고객사 A**로 가정해 설치한다.
+벤핏 중앙 서버 인프라는 [INFRA-CENTRAL](https://github.com/refactory-lgcns6th/INFRA-CENTRAL) 레포에 있고, 두 레포는 서로 참조하지 않는다.
+둘 사이는 네트워크 연결 없이 중앙 배포 API(HTTPS) 하나로만 이어진다.
+
+## 만드는 것
+
+| 파일 | 자원 | 비고 |
+|---|---|---|
+| `network.tf` | 프라이빗 VPC, NAT 1개, S3 게이트웨이 엔드포인트 | 유료 인터페이스 엔드포인트 없음 |
+| `eks.tf` | EKS 클러스터 + 관리형 노드 그룹 | 기본 t3.large 2대 |
+| `eks_addons.tf` | ALB 컨트롤러, External Secrets (Helm) | `install_k8s_addons = true`일 때 |
+| `irsa.tf` | 파드별 IAM 역할: 에이전트(Bedrock), 백엔드(SES·SQS·S3), 미러링(S3) | 서비스 계정 `venfit:agent` 등 |
+| `rds.tf` | PostgreSQL 16 (pgvector 사용) | 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
+| `s3.tf` | `documents`(견적서·메일 원문), `mirror`(중앙 묶음 임시) | 견적서는 버전 보관 |
+| `messaging.tf` | SQS(PR 등록 완료 이벤트 + DLQ), SES 도메인, Cognito | SSO 공급자는 IdP 정해지면 추가 |
+| `platform.tf` | ECR(backend, frontend, agent, mirror), 비밀 값 자리, 로그 그룹, 예산 | |
+| `optional.tf` | Redis, Elasticsearch on EC2 | 기본 꺼 둠 |
+| `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할 | IAM 권한 없으면 버킷만 |
+
+테이블은 여기서 만들지 않는다. 사내 DB 스키마는 BE 레포 마이그레이션이 만든다.
+앱 배포(Deployment, Service, Ingress)와 관측 도구(OTel Collector, Phoenix)도 앱 쪽 배포 설정에 둔다.
+
+## 처음 시작하는 순서 (계정 권한 확인 뒤)
+
+1. 노트북에 부트캠프 IAM 사용자를 프로필 `bootcamp`로 등록한다.
+2. bootstrap (로컬 state):
+   ```
+   cd bootstrap
+   terraform init
+   terraform apply -var aws_profile=bootcamp
+   # IAM 역할·OIDC 생성 권한이 없으면:
+   terraform apply -var aws_profile=bootcamp -var create_github_roles=false
+   ```
+3. GitHub 레포 설정 → Variables (역할이 만들어진 경우)
+   - 레포 변수: `AWS_REGION`, `TF_STATE_BUCKET`, `AWS_PLAN_ROLE_ARN`, `BUDGET_EMAILS`
+   - Environment `customer` 변수: `AWS_APPLY_ROLE_ARN`
+4. 본체 1차 (클러스터까지):
+   ```
+   cp backend.hcl.example backend.hcl
+   cp terraform.tfvars.example terraform.tfvars
+   terraform init -backend-config=backend.hcl
+   terraform apply
+   ```
+5. 본체 2차: `terraform.tfvars`에 `install_k8s_addons = true` → `terraform apply`
+6. `terraform output kubeconfig_command`로 kubectl 연결.
+
+## 계정 연결 전에도 되는 것
+
+PR마다 `terraform fmt`, `validate`, `tflint`가 돈다(AWS 접속 없음). plan·apply 작업은 변수가 비어 있으면 건너뛴다.
+
+## 비용 주의
+
+- 상시 비용이 큰 것: EKS 컨트롤 플레인(시간당 과금), NAT 게이트웨이, 노드 2대, RDS.
+- 시연이 없는 기간에는 `node_desired = 0`으로 노드를 내리거나, 평일 낮에만 켠다.
+- Redis·Elasticsearch는 필요한 주간에만 켠다.
+- 끝나면 `db_deletion_protection = false` → `terraform destroy`.
+
+## 지킬 것
+
+- `*.tfvars`, `backend.hcl`, `*.tfstate`는 커밋하지 않는다.
+- 비밀 값(ERP 키, 중앙 배포 API 키, 웹 검색 키)은 Secrets Manager에만 넣는다.
+- 에이전트는 ERP·메일·DB·웹을 직접 부르지 않는다. 권한은 백엔드 역할에만 준다.

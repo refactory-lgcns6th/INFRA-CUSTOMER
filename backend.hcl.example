@@ -1,0 +1,6 @@
+# 복사해서 backend.hcl 로 쓴다:  terraform init -backend-config=backend.hcl
+bucket       = "venfit-customer-a-tfstate-<계정ID>"   # bootstrap 출력 state_bucket
+key          = "customer-a/terraform.tfstate"
+region       = "ap-northeast-2"
+use_lockfile = true
+profile      = "bootcamp"
