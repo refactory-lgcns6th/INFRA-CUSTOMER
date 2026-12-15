@@ -84,30 +84,32 @@ resource "aws_iam_role_policy" "work_hours_scheduler" {
 }
 
 locals {
-  # 시작·중지할 대상
-  work_hours_targets = merge({
-    rds-start = {
-      cron  = "cron(40 8 ? * MON-FRI *)"
-      arn   = "arn:aws:scheduler:::aws-sdk:rds:startDBInstance"
-      input = { DbInstanceIdentifier = aws_db_instance.this.identifier }
-    }
-    rds-stop = {
-      cron  = "cron(0 18 ? * MON-FRI *)"
-      arn   = "arn:aws:scheduler:::aws-sdk:rds:stopDBInstance"
-      input = { DbInstanceIdentifier = aws_db_instance.this.identifier }
-    }
-    }, var.enable_demo_onprem ? {
-    demo-onprem-start = {
-      cron  = "cron(40 8 ? * MON-FRI *)"
-      arn   = "arn:aws:scheduler:::aws-sdk:ec2:startInstances"
-      input = { InstanceIds = [aws_instance.demo_onprem[0].id] }
-    }
-    demo-onprem-stop = {
-      cron  = "cron(0 18 ? * MON-FRI *)"
-      arn   = "arn:aws:scheduler:::aws-sdk:ec2:stopInstances"
-      input = { InstanceIds = [aws_instance.demo_onprem[0].id] }
-    }
-  } : {})
+  # 시작·중지할 대상. input은 미리 JSON 문자열로 만들어 모든 항목의 타입을 같게 둔다
+  # (조건식 `? {...} : {}`은 tflint가 타입을 맞추지 못해 for 필터로 쓴다)
+  work_hours_targets = merge(
+    {
+      rds-start = {
+        cron  = "cron(40 8 ? * MON-FRI *)"
+        arn   = "arn:aws:scheduler:::aws-sdk:rds:startDBInstance"
+        input = jsonencode({ DbInstanceIdentifier = aws_db_instance.this.identifier })
+      }
+      rds-stop = {
+        cron  = "cron(0 18 ? * MON-FRI *)"
+        arn   = "arn:aws:scheduler:::aws-sdk:rds:stopDBInstance"
+        input = jsonencode({ DbInstanceIdentifier = aws_db_instance.this.identifier })
+      }
+    },
+    {
+      for k, v in {
+        demo-onprem-start = "arn:aws:scheduler:::aws-sdk:ec2:startInstances"
+        demo-onprem-stop  = "arn:aws:scheduler:::aws-sdk:ec2:stopInstances"
+        } : k => {
+        cron  = k == "demo-onprem-start" ? "cron(40 8 ? * MON-FRI *)" : "cron(0 18 ? * MON-FRI *)"
+        arn   = v
+        input = jsonencode({ InstanceIds = aws_instance.demo_onprem[*].id })
+      } if var.enable_demo_onprem
+    },
+  )
 }
 
 resource "aws_scheduler_schedule" "work_hours" {
@@ -124,7 +126,7 @@ resource "aws_scheduler_schedule" "work_hours" {
   target {
     arn      = each.value.arn
     role_arn = aws_iam_role.work_hours_scheduler[0].arn
-    input    = jsonencode(each.value.input)
+    input    = each.value.input
 
     retry_policy {
       maximum_retry_attempts = 2
