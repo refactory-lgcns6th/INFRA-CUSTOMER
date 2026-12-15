@@ -165,6 +165,12 @@ variable "bedrock_model_ids" {
 }
 
 # ---------- DB ----------
+variable "enable_ha_test" {
+  description = "고가용성 테스트 때만 true: 가용 영역마다 NAT, RDS Multi-AZ(대기). 끝나면 false로 되돌린다"
+  type        = bool
+  default     = false
+}
+
 variable "db_instance_class" {
   type    = string
   default = "db.t4g.small"
