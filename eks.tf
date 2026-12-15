@@ -15,6 +15,10 @@ module "eks" {
   cluster_endpoint_public_access_cidrs = var.eks_public_endpoint_cidrs
   cluster_endpoint_private_access      = true
 
+  # 제어부 로그(audit, api, authenticator)는 모듈 기본값대로 켜고, 보관은 다른 로그와 같게(기본 7일)
+  cloudwatch_log_group_retention_in_days = var.log_retention_days
+  cloudwatch_log_group_tags              = { Component = "eks" }
+
   # apply한 사람(IAM 사용자·역할)에게 클러스터 관리자 권한
   enable_cluster_creator_admin_permissions = true
   enable_irsa                              = true

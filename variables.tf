@@ -208,3 +208,41 @@ variable "log_retention_days" {
   type    = number
   default = 7
 }
+
+# ---------- 보안 · 복구 (security.tf) ----------
+# IAM 역할을 만들 수 없는 계정이면 해당 항목을 끈다(CloudTrail, 흐름 로그, Backup은 서비스 역할이 필요하다)
+variable "enable_cloudtrail" {
+  description = "다중 리전 CloudTrail(관리 이벤트) -> S3 + CloudWatch Logs. 계정에 조직 트레일이 이미 있으면 중복 비용을 확인한다"
+  type        = bool
+  default     = true
+}
+
+variable "cloudtrail_s3_retention_days" {
+  description = "CloudTrail 로그를 S3에 남기는 기간(일)"
+  type        = number
+  default     = 90
+}
+
+variable "enable_guardduty" {
+  description = "GuardDuty 탐지기. 계정에 이미 있거나(조직 관리) 권한이 없으면 false"
+  type        = bool
+  default     = true
+}
+
+variable "enable_backup" {
+  description = "AWS Backup으로 RDS 스냅샷(평일 12:00 KST) + 보관소 잠금(거버넌스 모드)"
+  type        = bool
+  default     = true
+}
+
+variable "backup_retention_days" {
+  description = "AWS Backup 복구 지점 보관 기간(일). 보관소 잠금의 최소 보관 기간과 같다"
+  type        = number
+  default     = 7
+}
+
+variable "enable_flow_logs" {
+  description = "VPC 흐름 로그 -> CloudWatch Logs (보관 log_retention_days)"
+  type        = bool
+  default     = true
+}
