@@ -12,6 +12,7 @@
 | `network.tf` | 프라이빗 VPC, NAT 1개, S3 게이트웨이 엔드포인트 | 유료 인터페이스 엔드포인트 없음 |
 | `eks.tf` | EKS 클러스터 + 관리형 노드 그룹 | 기본 t3.large 2대 |
 | `eks_addons.tf` | ALB 컨트롤러, External Secrets (Helm) | `install_k8s_addons = true`일 때 |
+| `schedule.tf` | 평일 근무시간 스케줄: 노드 ASG 예약 조정, RDS 시작·중지 | `enable_work_hours_schedule`(기본 true) |
 | `irsa.tf` | 파드별 IAM 역할: 에이전트(Bedrock), 백엔드(SES·SQS·S3), 미러링(S3) | 서비스 계정 `venfit:agent` 등 |
 | `rds.tf` | PostgreSQL 16 (pgvector 사용) | 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
 | `s3.tf` | `documents`(견적서·메일 원문), `mirror`(중앙 묶음 임시) | 견적서는 버전 보관 |
@@ -45,6 +46,29 @@
    ```
 5. 본체 2차: `terraform.tfvars`에 `install_k8s_addons = true` → `terraform apply`
 6. `terraform output kubeconfig_command`로 kubectl 연결.
+
+## 운영 시간 (신청서 v4)
+
+- 노드, RDS, 시연 EC2는 **평일 09:00~18:00(Asia/Seoul)에만** 켠다. 밤·주말에는 노드 0대, RDS 중지, 시연 EC2 중지.
+  - 노드: 평일 08:50 desired 3, 18:00 desired 0 (ASG 예약 조정)
+  - RDS·시연 EC2: 평일 08:40 시작, 18:00 중지 (EventBridge Scheduler)
+- EKS 컨트롤 플레인, NAT, ALB, VPN은 12/21~1/22 동안 계속 켜 둔다.
+- **공휴일(12/25, 1/1)에도 스케줄은 그대로 돈다.** 그날은 아침에 사람이 끈다.
+  ```
+  aws autoscaling set-desired-capacity --auto-scaling-group-name <ASG 이름> --desired-capacity 0
+  aws rds stop-db-instance --db-instance-identifier venfit-customer-a-db
+  ```
+- 중지한 RDS는 7일이 지나면 AWS가 자동으로 다시 켠다. 평일 스케줄이 돌면 문제없지만, 연휴처럼 길게 끌 때는 확인한다.
+- 노드는 Spot(`t3.large`, `t3a.large`)으로 운영한다. **시연 주간(1/19~1/22)에만** `terraform.tfvars`에서 `node_capacity_type = "ON_DEMAND"`로 바꿔 apply한다.
+  - **이 값을 바꾸면 노드 그룹이 새로 만들어진다**(기존 노드를 지우고 교체). 근무시간 전에 바꾸고, 시연 주간이 끝나면 `SPOT`으로 되돌린다.
+  - 노드 그룹 ASG가 a·c 두 AZ에 고르게 나눠 3대를 2대·1대로 띄운다. 어느 AZ가 2대가 될지는 정할 수 없다.
+
+### 스케줄러 IAM 역할을 만들 수 없을 때
+
+교육용 계정에서 IAM 역할 생성 권한이 없을 수 있다(12/20 확인 예정). 그때는 `enable_work_hours_schedule = false`로 두고 아래 중 하나로 대신한다.
+
+- GitHub Actions 예약 워크플로(`schedule:` cron, UTC 기준)에서 위 aws CLI 명령을 실행한다. 이 경우에도 그 워크플로가 쓸 자격 증명이 필요하다.
+- 사람이 아침·저녁에 위 명령을 직접 실행한다.
 
 ## GitHub 설정 (현재)
 

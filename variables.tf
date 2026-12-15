@@ -45,29 +45,43 @@ variable "eks_public_endpoint_cidrs" {
 }
 
 variable "node_instance_types" {
-  type    = list(string)
-  default = ["t3.large"]
+  description = "Spot 확보를 위해 같은 크기 두 종류를 둔다"
+  type        = list(string)
+  default     = ["t3.large", "t3a.large"]
 }
 
 variable "node_capacity_type" {
-  description = "ON_DEMAND 또는 SPOT"
+  description = "SPOT 또는 ON_DEMAND. 시연 주간(1/19~1/22)에만 ON_DEMAND. 바꾸면 노드 그룹이 교체된다"
   type        = string
-  default     = "ON_DEMAND"
+  default     = "SPOT"
+
+  validation {
+    condition     = contains(["SPOT", "ON_DEMAND"], var.node_capacity_type)
+    error_message = "SPOT 또는 ON_DEMAND만 쓸 수 있다."
+  }
 }
 
 variable "node_min" {
-  type    = number
-  default = 1
+  description = "밤·주말에 0대까지 내리므로 0"
+  type        = number
+  default     = 0
 }
 
 variable "node_desired" {
-  type    = number
-  default = 2
+  description = "근무시간 노드 수. 두 AZ(a·c)에 2대·1대로 나뉜다"
+  type        = number
+  default     = 3
 }
 
 variable "node_max" {
   type    = number
-  default = 3
+  default = 4
+}
+
+variable "enable_work_hours_schedule" {
+  description = "평일 근무시간에만 노드·RDS·시연 EC2를 켠다(Asia/Seoul)"
+  type        = bool
+  default     = true
 }
 
 variable "install_k8s_addons" {
