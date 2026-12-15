@@ -47,14 +47,7 @@ resource "helm_release" "external_secrets" {
   chart            = "external-secrets"
   version          = "2.15.0" # 앱 매니페스트는 apiVersion external-secrets.io/v1 을 쓴다
 
-  set {
-    name  = "serviceAccount.name"
-    value = "external-secrets"
-  }
-  set {
-    name  = "serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn"
-    value = module.irsa_external_secrets.iam_role_arn
-  }
+  # 컨트롤러에는 AWS 권한을 주지 않는다. 비밀 값은 네임스페이스별 secret-reader 역할로 읽는다(irsa.tf)
 }
 
 # ---------- EBS CSI: Jenkins 영구 볼륨용 ----------

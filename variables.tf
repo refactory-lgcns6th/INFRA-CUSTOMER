@@ -204,6 +204,12 @@ variable "budget_emails" {
   default = []
 }
 
+variable "loki_s3_retention_days" {
+  description = "Loki 로그 버킷에서 객체를 지우는 기간(일). Loki 보관 설정보다 길게 둔다"
+  type        = number
+  default     = 30
+}
+
 variable "log_retention_days" {
   type    = number
   default = 7

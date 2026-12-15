@@ -15,14 +15,14 @@
 | `security.tf` | CloudTrail(S3 + CloudWatch Logs), GuardDuty, AWS Backup(RDS, 보관소 잠금) | 항목별 `enable_*`(기본 true) |
 | `vpn.tf` | 고객 게이트웨이, Site-to-Site VPN(정적 경로), 터널 정보 비밀 값 | `enable_vpn`(기본 true) |
 | `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, EC2 t3.medium(strongSwan + 시연 ERP + Keycloak), 시연용 비밀 값. 팀원은 SSM 포트 포워딩으로 접속 | `enable_demo_onprem`(기본 true) |
-| `eks.tf` | EKS 1.35 + 관리형 노드 그룹(AL2023, Spot t3.large·t3a.large 3대) | 시연 주간만 온디맨드 |
+| `eks.tf` | EKS 1.35(VPC CNI 네트워크 정책 켬) + 관리형 노드 그룹(AL2023, Spot t3.large·t3a.large 3대) | 시연 주간만 온디맨드 |
 | `eks_addons.tf` | ALB 컨트롤러, External Secrets, EBS CSI + gp3 StorageClass, Argo CD(`argocd`), Jenkins(`cicd`) | `install_k8s_addons = true`일 때 |
 | `schedule.tf` | 평일 근무시간 스케줄: 노드 ASG 예약 조정, RDS·시연 EC2 시작·중지 | `enable_work_hours_schedule`(기본 true) |
-| `irsa.tf` | 파드별 IAM 역할: 에이전트(Bedrock Haiku 5.5만), 백엔드(SES·SQS·S3), 동기화(S3), EBS CSI, Jenkins 푸시(ECR) | 서비스 계정 `venfit:agent`, `cicd:jenkins-push` 등 |
+| `irsa.tf` | 파드별 IAM 역할: 에이전트(Bedrock Haiku 5.5만), 백엔드(SES·SQS·S3·감사 로그), 동기화(S3), Loki(S3), Grafana(CloudWatch 지표), 네임스페이스별 비밀 값 읽기, EBS CSI, Jenkins 푸시(ECR·SBOM) | 아래 "네임스페이스와 서비스 계정" |
 | `rds.tf` | PostgreSQL 16(pgvector), db.t4g.small, 단일 AZ | 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
-| `s3.tf` | `documents`(첨부 파일·메일 원문), `mirror`(중앙 묶음 임시) | 견적서는 버전 보관 |
+| `s3.tf` | `documents`(첨부 파일·메일 원문), `mirror`(중앙 묶음 임시), `audit`(앱 감사 로그), `loki`(앱 로그), `sbom` | documents·audit·sbom은 버전 보관 |
 | `messaging.tf` | SQS(PR 등록 이벤트 + DLQ), SES(견적 메일) 도메인 | 로그인은 고객사 SSO, 시연은 Keycloak |
-| `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리, 로그 그룹(7일), 예산 | `mirror` = 동기화 작업 |
+| `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리(erp, central, web-search, slack), 예산 | `mirror` = 동기화 작업 |
 | `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할 | IAM 권한 없으면 버킷만 |
 
 클러스터 안에서 도는 것(앱 매니페스트는 이 레포 밖): 웹·백엔드(React·Spring Boot), 에이전트(Python·LangGraph), ERP 어댑터(ERP와 통신하는 유일한 서비스), 웹 탐색, 동기화 작업(`mirror`), Jenkins, Argo CD.
@@ -56,6 +56,42 @@
 8. 비밀 값 넣기(콘솔이나 CLI): `venfit-customer-a/erp`(시연이면 아래 "벤핏(BE) 연결 값"), `central`, `web-search`
 9. VPN 터널 확인: VPC 콘솔 → Site-to-Site VPN 연결에서 터널 1이 UP인지 본다(근무시간에만, 시연 EC2가 켜져 있을 때).
 10. Billing 콘솔에서 비용 할당 태그 `Component`를 활성화한다(아래 "비용").
+
+## 네임스페이스와 서비스 계정 (아키텍처 v2.0)
+
+네임스페이스는 바깥으로 나가는 통신 규칙이 같은 것끼리 묶는다. 앱 배포 설정은 아래 이름을 그대로 쓴다(`terraform output namespaces`, `irsa_role_arns`, `secret_reader_role_arns`).
+
+| 네임스페이스 | 워크로드 | 서비스 계정 → AWS 권한 | 비밀 값(secret-reader) |
+|---|---|---|---|
+| `venfit-app` | 웹·백엔드, 동기화 작업, 이벤트 처리기, 스케줄러 | `backend`·`event-handler`·`scheduler` → SES, SQS, S3 documents, audit(쓰기만) / `mirror` → S3 mirror | `central`, RDS 관리자 비밀 값 |
+| `venfit-erp` | ERP 어댑터 | 없음 | `erp` |
+| `venfit-agent` | 에이전트, Redis | `agent` → Bedrock | 없음 |
+| `venfit-crawl` | 웹 탐색 | 없음 | `web-search` |
+| `observability` | Fluent Bit, Loki, Grafana, Phoenix, Falco, Trivy Operator | `loki` → S3 loki / `grafana` → CloudWatch 지표 읽기 | `slack` |
+| `cicd` | Jenkins | `jenkins-push` → 앱 ECR 푸시, S3 sbom(쓰기만) | — |
+
+- v2.0 그림의 "관측" 네임스페이스는 쿠버네티스 이름 규칙(영문 소문자) 때문에 `observability`로 쓴다.
+- **비밀 값은 네임스페이스마다 자기 것만 읽는다.** External Secrets 컨트롤러에는 AWS 권한이 없다. 네임스페이스마다 서비스 계정 `secret-reader`(역할 주석 `eks.amazonaws.com/role-arn`)와 `SecretStore`를 만든다.
+  ```yaml
+  apiVersion: external-secrets.io/v1
+  kind: SecretStore
+  metadata:
+    name: aws
+    namespace: venfit-erp
+  spec:
+    provider:
+      aws:
+        service: SecretsManager
+        region: ap-northeast-2
+        auth:
+          jwt:
+            serviceAccountRef:
+              name: secret-reader
+  ```
+  `ClusterSecretStore`는 쓰지 않는다.
+- **네트워크 정책:** VPC CNI의 네트워크 정책 기능을 켰다. 정책(`NetworkPolicy`)은 앱 배포 설정에서 만든다. 기준: 네임스페이스마다 기본 거부, 온프레미스 대역(`onprem_cidr`)으로는 `venfit-erp`만, `venfit-crawl`은 VPC 내부·온프레미스·메타데이터 주소(169.254.169.254) 차단.
+- 앱 로그는 CloudWatch가 아니라 Loki(S3 `loki` 버킷, 30일 뒤 삭제)에 둔다. CloudWatch에는 AWS 로그(VPC 흐름 로그, EKS 제어부, CloudTrail)만 쌓는다.
+- Phoenix 추적 기록은 RDS 안 별도 DB에 둔다(앱 마이그레이션).
 
 ## 배포 흐름과 클러스터 도구
 
@@ -183,7 +219,7 @@ PR마다 `terraform fmt`, `validate`, `tflint`가 돈다(AWS 접속 없음). pla
   - 12/21~1/22 동안 계속: EKS 컨트롤 플레인(1.35, 표준 지원 0.10 USD/시간), NAT, 내부 ALB, Site-to-Site VPN
   - 공휴일(12/25, 1/1)은 사람이 끈다
 - 월 예산 경보: `budget_limit_usd`(기본 200 USD). 실제 80%, 예측 100%를 넘으면 `budget_emails`로 메일이 간다.
-- 로그 보관은 7일(`log_retention_days`).
+- CloudWatch 로그 보관은 7일(`log_retention_days`), Loki 버킷은 30일(`loki_s3_retention_days`).
 - **서비스별 실제 비용 재기:** 주요 자원에 `Component` 태그를 붙였다.
 
   | 값 | 자원 |
@@ -195,7 +231,7 @@ PR마다 `terraform fmt`, `validate`, `tflint`가 돈다(AWS 접속 없음). pla
   | `vpn` | 가상 프라이빗 게이트웨이, 고객 게이트웨이, VPN 연결 |
   | `rds` | RDS, DB 보안 그룹 |
   | `demo-onprem` | 시연용 VPC, EIP, EC2와 그 디스크 |
-  | `storage` | S3, ECR, Secrets Manager, CloudWatch 로그, gp3 볼륨(Jenkins) |
+  | `storage` | S3(앱 버킷), ECR, Secrets Manager, gp3 볼륨(Jenkins) |
   | `messaging` | SQS, SES |
   | `security` | CloudTrail과 그 S3·로그 그룹, GuardDuty, AWS Backup, VPC 흐름 로그 |
 
