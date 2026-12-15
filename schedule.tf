@@ -1,7 +1,7 @@
 # 평일 근무시간(09:00~18:00, Asia/Seoul)에만 켜는 자원
 #   노드     : 08:50 desired 3 / 18:00 desired 0 (ASG 예약 조정)
 #   RDS      : 08:40 시작 / 18:00 중지 (EventBridge Scheduler)
-#   시연 EC2 : 08:40 시작 / 18:00 중지 (demo_onprem.tf 에서 추가)
+#   시연 EC2 : 08:40 시작 / 18:00 중지 (EventBridge Scheduler, enable_demo_onprem 일 때)
 # EKS 컨트롤 플레인, NAT, ALB, VPN은 12/21~1/22 동안 계속 켜 둔다.
 # 공휴일(12/25, 1/1)에도 스케줄은 그대로 돈다. 그날은 사람이 끈다(README).
 
@@ -65,6 +65,15 @@ data "aws_iam_policy_document" "work_hours_scheduler" {
     actions   = ["rds:StartDBInstance", "rds:StopDBInstance"]
     resources = [aws_db_instance.this.arn]
   }
+
+  dynamic "statement" {
+    for_each = var.enable_demo_onprem ? [1] : []
+    content {
+      sid       = "StartStopDemoOnprem"
+      actions   = ["ec2:StartInstances", "ec2:StopInstances"]
+      resources = [aws_instance.demo_onprem[0].arn]
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "work_hours_scheduler" {
@@ -75,8 +84,8 @@ resource "aws_iam_role_policy" "work_hours_scheduler" {
 }
 
 locals {
-  # 시작·중지할 대상. 시연 EC2는 demo_onprem.tf 에서 추가한다
-  work_hours_targets = {
+  # 시작·중지할 대상
+  work_hours_targets = merge({
     rds-start = {
       cron  = "cron(40 8 ? * MON-FRI *)"
       arn   = "arn:aws:scheduler:::aws-sdk:rds:startDBInstance"
@@ -87,7 +96,18 @@ locals {
       arn   = "arn:aws:scheduler:::aws-sdk:rds:stopDBInstance"
       input = { DbInstanceIdentifier = aws_db_instance.this.identifier }
     }
-  }
+    }, var.enable_demo_onprem ? {
+    demo-onprem-start = {
+      cron  = "cron(40 8 ? * MON-FRI *)"
+      arn   = "arn:aws:scheduler:::aws-sdk:ec2:startInstances"
+      input = { InstanceIds = [aws_instance.demo_onprem[0].id] }
+    }
+    demo-onprem-stop = {
+      cron  = "cron(0 18 ? * MON-FRI *)"
+      arn   = "arn:aws:scheduler:::aws-sdk:ec2:stopInstances"
+      input = { InstanceIds = [aws_instance.demo_onprem[0].id] }
+    }
+  } : {})
 }
 
 resource "aws_scheduler_schedule" "work_hours" {

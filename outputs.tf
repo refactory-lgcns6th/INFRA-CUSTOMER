@@ -35,3 +35,17 @@ output "pr_events_queue_url" {
 output "documents_bucket" {
   value = aws_s3_bucket.this["documents"].bucket
 }
+
+output "vpn_tunnel_addresses" {
+  description = "AWS 쪽 VPN 터널 바깥 주소 2개 (공개 IP, 민감하지 않음)"
+  value       = var.enable_vpn ? [aws_vpn_connection.this[0].tunnel1_address, aws_vpn_connection.this[0].tunnel2_address] : []
+}
+
+output "demo_onprem_public_ip" {
+  description = "시연 EC2의 EIP (고객 게이트웨이 IP)"
+  value       = one(aws_eip.demo_onprem[*].public_ip)
+}
+
+output "onprem_cidr" {
+  value = var.onprem_cidr
+}

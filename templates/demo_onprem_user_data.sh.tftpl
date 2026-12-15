@@ -1,0 +1,95 @@
+#!/bin/bash
+# 시연용 온프레미스 EC2 첫 부팅 설정
+#   1) Secrets Manager(<name>/vpn)에서 터널 주소·사전 공유 키를 읽어 strongSwan 설정
+#   2) docker compose로 시연용 ERP, Keycloak 실행
+# 비밀 값은 이 스크립트에 들어 있지 않다. 부팅할 때 읽는다.
+set -euo pipefail
+exec > /var/log/venfit-demo-onprem.log 2>&1
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y strongswan strongswan-starter jq docker.io docker-compose-v2
+snap install aws-cli --classic
+
+%{ if vpn_secret_id != "" ~}
+SECRET=$(/snap/bin/aws secretsmanager get-secret-value --region ${region} \
+  --secret-id "${vpn_secret_id}" --query SecretString --output text)
+T1=$(echo "$SECRET" | jq -r .tunnel1_address)
+T2=$(echo "$SECRET" | jq -r .tunnel2_address)
+PSK1=$(echo "$SECRET" | jq -r .tunnel1_psk)
+PSK2=$(echo "$SECRET" | jq -r .tunnel2_psk)
+AWS_CIDR=$(echo "$SECRET" | jq -r .aws_cidr)
+ONPREM_CIDR=$(echo "$SECRET" | jq -r .onprem_cidr)
+MY_PUBLIC_IP=$(echo "$SECRET" | jq -r .customer_ip)
+KC_PASSWORD=$(echo "$SECRET" | jq -r '.keycloak_admin_password // empty')
+
+# 정적 경로 VPN. 터널 1을 쓰고, 터널 2는 대기(필요하면 ipsec up aws-tunnel2)
+cat > /etc/ipsec.conf <<EOF
+config setup
+  uniqueids=no
+
+conn %default
+  keyexchange=ikev2
+  ike=aes256-sha256-modp2048!
+  esp=aes256-sha256-modp2048!
+  ikelifetime=8h
+  lifetime=1h
+  dpddelay=10s
+  dpdtimeout=30s
+  dpdaction=restart
+  keyingtries=%forever
+  authby=secret
+  left=%defaultroute
+  leftid=$MY_PUBLIC_IP
+  leftsubnet=$ONPREM_CIDR
+  rightsubnet=$AWS_CIDR
+
+conn aws-tunnel1
+  right=$T1
+  auto=start
+
+conn aws-tunnel2
+  right=$T2
+  auto=add
+EOF
+
+cat > /etc/ipsec.secrets <<EOF
+$MY_PUBLIC_IP $T1 : PSK "$PSK1"
+$MY_PUBLIC_IP $T2 : PSK "$PSK2"
+EOF
+chmod 600 /etc/ipsec.secrets
+systemctl enable strongswan-starter
+systemctl restart strongswan-starter
+%{ else ~}
+KC_PASSWORD=""
+%{ endif ~}
+
+# 시연용 ERP, Keycloak
+mkdir -p /opt/venfit-demo
+cd /opt/venfit-demo
+umask 077
+cat > keycloak.env <<EOF
+KC_BOOTSTRAP_ADMIN_USERNAME=admin
+KC_BOOTSTRAP_ADMIN_PASSWORD=$KC_PASSWORD
+EOF
+
+cat > compose.yaml <<'EOF'
+services:
+%{ if erp_image != "" ~}
+  erp:
+    image: ${erp_image}
+    restart: unless-stopped
+    ports:
+      - "${erp_port}:${erp_port}"
+%{ endif ~}
+  keycloak:
+    image: ${keycloak_image}
+    restart: unless-stopped
+    command: ["start-dev", "--http-port=${keycloak_port}"]
+    env_file: keycloak.env
+    ports:
+      - "${keycloak_port}:${keycloak_port}"
+EOF
+
+systemctl enable --now docker
+docker compose up -d

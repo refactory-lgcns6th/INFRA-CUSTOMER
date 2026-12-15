@@ -4,6 +4,7 @@
 # - DB 서브넷: RDS, ElastiCache
 # - NAT 1개(단일 AZ, 비용) + S3 게이트웨이 엔드포인트(무료)
 # - 유료 인터페이스 엔드포인트는 두지 않는다. Bedrock·SQS·SES 등은 NAT를 거친다.
+# - 온프레미스(ERP·SSO)는 가상 프라이빗 게이트웨이 + Site-to-Site VPN (vpn.tf)
 module "vpc" {
   source  = "terraform-aws-modules/vpc/aws"
   version = "~> 5.16"
@@ -24,6 +25,10 @@ module "vpc" {
 
   enable_dns_hostnames = true
   enable_dns_support   = true
+
+  # Site-to-Site VPN: 가상 프라이빗 게이트웨이를 붙이고 프라이빗 라우팅 테이블에 경로를 전파한다
+  enable_vpn_gateway                 = var.enable_vpn
+  propagate_private_route_tables_vgw = var.enable_vpn
 
   # ALB 컨트롤러가 서브넷을 찾는 표시
   private_subnet_tags = {
