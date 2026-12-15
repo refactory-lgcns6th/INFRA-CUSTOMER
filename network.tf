@@ -30,6 +30,11 @@ module "vpc" {
   enable_vpn_gateway                 = var.enable_vpn
   propagate_private_route_tables_vgw = var.enable_vpn
 
+  # 비용 측정 태그 (VPC·서브넷 자체는 무료)
+  nat_gateway_tags = { Component = "nat" }
+  nat_eip_tags     = { Component = "nat" }
+  vpn_gateway_tags = { Component = "vpn" }
+
   # ALB 컨트롤러가 서브넷을 찾는 표시
   private_subnet_tags = {
     "kubernetes.io/role/internal-elb" = 1

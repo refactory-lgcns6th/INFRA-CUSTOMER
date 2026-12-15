@@ -9,6 +9,7 @@ locals {
 
 resource "aws_s3_bucket" "this" {
   for_each = local.buckets
+  tags     = { Component = "storage" }
   bucket   = each.value
 }
 

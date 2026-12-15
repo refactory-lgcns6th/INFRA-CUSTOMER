@@ -2,6 +2,7 @@
 #        + 거래 7개 표 + 업무 모듈 + 대화·메일·법령 벡터
 # pgvector는 RDS PostgreSQL 기본 제공. 앱 마이그레이션에서 CREATE EXTENSION vector; 로 켠다.
 resource "aws_security_group" "db" {
+  tags        = { Component = "rds" }
   name        = "${local.name}-db"
   description = "Customer PostgreSQL: only from EKS nodes"
   vpc_id      = module.vpc.vpc_id
@@ -16,6 +17,7 @@ resource "aws_security_group" "db" {
 }
 
 resource "aws_db_instance" "this" {
+  tags       = { Component = "rds" }
   identifier = "${local.name}-db"
 
   engine         = "postgres"

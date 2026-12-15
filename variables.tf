@@ -175,8 +175,9 @@ variable "ses_domain" {
 
 # ---------- 비용 ----------
 variable "budget_limit_usd" {
-  type    = number
-  default = 300
+  description = "월 예산. 실제 80%, 예측 100%에서 메일 알림"
+  type        = number
+  default     = 200
 }
 
 variable "budget_emails" {
@@ -186,5 +187,5 @@ variable "budget_emails" {
 
 variable "log_retention_days" {
   type    = number
-  default = 30
+  default = 7
 }

@@ -1,10 +1,12 @@
 # ---------- SQS: PR 등록 완료 이벤트 -> 이벤트 처리기 -> 업체 조회 자동 실행 ----------
 resource "aws_sqs_queue" "pr_events_dlq" {
+  tags                      = { Component = "messaging" }
   name                      = "${local.name}-pr-events-dlq"
   message_retention_seconds = 1209600
 }
 
 resource "aws_sqs_queue" "pr_events" {
+  tags                       = { Component = "messaging" }
   name                       = "${local.name}-pr-events"
   visibility_timeout_seconds = 300
   message_retention_seconds  = 345600
@@ -22,6 +24,7 @@ resource "aws_sqs_queue" "pr_events" {
 # 업체 회신 수신(수신 규칙 -> S3)은 리전 지원 여부를 확인한 뒤 붙인다.
 resource "aws_sesv2_email_identity" "domain" {
   count          = var.ses_domain != "" ? 1 : 0
+  tags           = { Component = "messaging" }
   email_identity = var.ses_domain
 }
 
