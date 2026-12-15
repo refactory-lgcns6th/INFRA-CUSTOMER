@@ -97,27 +97,11 @@ variable "db_deletion_protection" {
   default = true
 }
 
-# ---------- 메일·로그인 ----------
+# ---------- 메일 ----------
 variable "ses_domain" {
   description = "벤핏 메일함 도메인(예: venfit-a.example.com). 비우면 SES 도메인을 만들지 않음"
   type        = string
   default     = ""
-}
-
-variable "cognito_callback_urls" {
-  type    = list(string)
-  default = ["https://localhost/callback"]
-}
-
-# ---------- 선택 구성 ----------
-variable "enable_redis" {
-  type    = bool
-  default = false
-}
-
-variable "enable_elasticsearch" {
-  type    = bool
-  default = false
 }
 
 # ---------- 비용 ----------
