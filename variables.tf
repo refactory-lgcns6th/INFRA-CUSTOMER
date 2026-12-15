@@ -33,8 +33,9 @@ variable "azs" {
 
 # ---------- EKS ----------
 variable "eks_version" {
-  type    = string
-  default = "1.31"
+  description = "표준 지원 중인 버전만 쓴다. 확장 지원 버전은 클러스터 요금이 6배(시간당 0.60 USD). 1.35 표준 지원 종료 2027-03-27"
+  type        = string
+  default     = "1.35"
 }
 
 variable "eks_public_endpoint_cidrs" {

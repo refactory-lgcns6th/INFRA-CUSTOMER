@@ -2,7 +2,7 @@
 # 이벤트 처리기, 스케줄러, 미러링 작업, 관측(OTel·Phoenix)
 module "eks" {
   source  = "terraform-aws-modules/eks/aws"
-  version = "~> 20.31"
+  version = "20.37.2" # v20 마지막 버전. v21은 AWS provider 6.x가 필요하다
 
   cluster_name    = local.name
   cluster_version = var.eks_version
@@ -27,6 +27,8 @@ module "eks" {
 
   eks_managed_node_groups = {
     default = {
+      # 1.33부터 AL2 AMI가 없다. AL2023을 명시한다
+      ami_type       = "AL2023_x86_64_STANDARD"
       instance_types = var.node_instance_types
       capacity_type  = var.node_capacity_type
       min_size       = var.node_min

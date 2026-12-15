@@ -4,7 +4,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "~> 5.80"
+      version = "~> 5.95" # EKS 모듈 v20.37.2 요구: >= 5.95, < 6.0
     }
     helm = {
       source  = "hashicorp/helm"
