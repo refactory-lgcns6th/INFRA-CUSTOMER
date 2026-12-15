@@ -1,7 +1,7 @@
 # INFRA-CUSTOMER
 
 **사내 설치형 벤핏** 인프라(Terraform). 벤핏은 SaaS가 아니라 고객사 AWS 계정에 설치하는 제품이다.
-프로젝트에서는 교육용 AWS 계정을 **고객사 A**로 보고 설치한다(서울 리전, 가용 영역 a·c). 기준 문서는 클라우드 아키텍처 v1.9와 사용 신청서 v4다.
+프로젝트에서는 교육용 AWS 계정을 **고객사 A**로 보고 설치한다(서울 리전, 가용 영역 a·c). 기준 문서는 클라우드 아키텍처 v1.9와 사용 신청서 v4이고, 시연 구성은 아키텍처 v2.0을 따른다.
 
 - 거래 내용은 고객사 밖으로 나가지 않는다. 중앙에는 관리자가 승인한 신호(사업자번호, 품목)만 올라간다.
 - 벤핏 중앙 서버 인프라는 [INFRA-CENTRAL](https://github.com/refactory-lgcns6th/INFRA-CENTRAL)에 있고, 두 레포는 서로 참조하지 않는다. 연결은 항상 고객사가 먼저 중앙 배포 API(HTTPS)를 부르는 것뿐이다.
@@ -13,7 +13,7 @@
 |---|---|---|
 | `network.tf` | VPC: 퍼블릭(NAT 1개만), 프라이빗(EKS 노드·내부 ALB), DB 서브넷. S3 게이트웨이 엔드포인트, 가상 프라이빗 게이트웨이 | 유료 인터페이스 엔드포인트 없음 |
 | `vpn.tf` | 고객 게이트웨이, Site-to-Site VPN(정적 경로), 터널 정보 비밀 값 | `enable_vpn`(기본 true) |
-| `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, VPN 장비 역할 EC2 t3.small(strongSwan + WireGuard). ERP·Keycloak은 노트북에서 실행 | `enable_demo_onprem`(기본 true) |
+| `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, EC2 t3.medium(strongSwan + 시연 ERP + Keycloak), 시연용 비밀 값. 팀원은 SSM 포트 포워딩으로 접속 | `enable_demo_onprem`(기본 true) |
 | `eks.tf` | EKS 1.35 + 관리형 노드 그룹(AL2023, Spot t3.large·t3a.large 3대) | 시연 주간만 온디맨드 |
 | `eks_addons.tf` | ALB 컨트롤러, External Secrets, EBS CSI + gp3 StorageClass, Argo CD(`argocd`), Jenkins(`cicd`) | `install_k8s_addons = true`일 때 |
 | `schedule.tf` | 평일 근무시간 스케줄: 노드 ASG 예약 조정, RDS·시연 EC2 시작·중지 | `enable_work_hours_schedule`(기본 true) |
@@ -52,7 +52,7 @@
    IAM 역할을 만들 수 없는 계정이면 `enable_work_hours_schedule = false`(아래 "운영 시간" 참고).
 6. 본체 2차: `terraform.tfvars`에 `install_k8s_addons = true` → `terraform apply` (ALB 컨트롤러, External Secrets, EBS CSI, Argo CD, Jenkins)
 7. `terraform output kubeconfig_command`로 kubectl 연결.
-8. 비밀 값 넣기(콘솔이나 CLI): `venfit-customer-a/erp`, `central`, `web-search`
+8. 비밀 값 넣기(콘솔이나 CLI): `venfit-customer-a/erp`(시연이면 아래 "벤핏(BE) 연결 값"), `central`, `web-search`
 9. VPN 터널 확인: VPC 콘솔 → Site-to-Site VPN 연결에서 터널 1이 UP인지 본다(근무시간에만, 시연 EC2가 켜져 있을 때).
 10. Billing 콘솔에서 비용 할당 태그 `Component`를 활성화한다(아래 "비용").
 
@@ -80,58 +80,52 @@
 - 실제 고객사: `customer_gateway_ip`에 고객사 VPN 장비 공인 IP를 넣고 `enable_demo_onprem = false`.
 - **VPN 사전 공유 키는 AWS가 만들고 Secrets Manager `venfit-customer-a/vpn`에 넣는다. 이 키는 Terraform state에도 평문으로 남는다.** state 버킷 접근 권한을 좁게 유지한다.
 
-### 시연: ERP·Keycloak은 노트북, 벤핏만 AWS
+### 시연: 시연용 VPC의 EC2가 고객사 전산실 (아키텍처 v2.0)
 
-현업처럼 ERP와 SSO는 AWS에 올리지 않는다. 팀원 노트북을 "고객사 사내망"으로 보고 거기서 돌린다.
-노트북은 고정 공인 IP가 없어 VPN 장비로 바로 쓸 수 없으므로, 시연용 VPC(`onprem_cidr`, 기본 10.40.0.0/16)의 EC2 1대(`demo_onprem_instance_type`, 기본 t3.small, Ubuntu 24.04)가 **사내 VPN 장비 역할만** 한다.
+같은 계정에 만든 시연용 VPC(`onprem_cidr`, 기본 10.40.0.0/16)가 온프레미스 역할을 한다. EC2 1대(`demo_onprem_instance_type`, 기본 t3.medium, Ubuntu 24.04)에 세 가지를 올린다.
+
+- strongSwan: 회사 VPN 장비. EIP가 회사 VPN 장비의 고정 공인 IP 역할을 한다.
+- 시연 ERP: [test-repo](https://github.com/refactory-lgcns6th/test-repo) `mock_companies`(VDF디스플레이, 도담푸드). `demo_erp_git_ref` 커밋을 받아 docker compose로 띄운다(`demo_erp_seed_data = true`면 시연 데이터 포함).
+- Keycloak: 회사 SSO (`keycloak_image`, 기본 26.8.2, `start-dev`).
 
 ```
-EKS(ERP 어댑터) → 가상 프라이빗 게이트웨이 → Site-to-Site VPN → 시연 EC2(strongSwan)
-               → WireGuard → 노트북 10.40.200.2 (ERP gateway 8101·8201, Keycloak 8080)
+EKS(ERP 어댑터) → 가상 프라이빗 게이트웨이 → Site-to-Site VPN → 시연 EC2 (ERP API 8101·8201, Keycloak 8080)
+팀원 노트북 → SSM 포트 포워딩 → 시연 EC2 → VPN → 내부 ALB · Keycloak
 ```
 
-- 시연 EC2는 첫 부팅 때 Secrets Manager에서 터널 정보를 읽어 strongSwan을 설정하고(터널 1 사용, 터널 2 대기), WireGuard 서버(UDP 51820)를 띄운다. 설치 로그: `/var/log/venfit-demo-onprem.log`
-- WireGuard 키는 EC2 안에서 만든다. **공개 키만** SSM 파라미터 `/venfit-customer-a/demo-onprem/wireguard-public-key`에 적는다.
-- 보안 그룹: 터널 주소 2개에서 오는 IPsec(UDP 500·4500, ESP), WireGuard UDP 51820(`demo_wg_allowed_cidrs`, 기본 전체. 키가 맞지 않는 패킷에는 응답하지 않는다)만 받는다. SSH 없음.
-- 노트북이 먼저 연결을 열기 때문에 노트북 IP가 바뀌어도 된다. **근무시간·시연 때 노트북이 켜져 있고 WireGuard가 연결되어 있어야** 벤핏이 ERP를 부를 수 있다.
+- 첫 부팅 때 Secrets Manager에서 터널 정보(`venfit-customer-a/vpn`)와 시연용 값(`venfit-customer-a/demo-onprem`)을 읽어 설정한다. ERP 이미지 빌드까지 10분쯤 걸린다. 설치 로그: `/var/log/venfit-demo-onprem.log`
+- `venfit-demo-onprem` 비밀 값: Keycloak 관리자 비밀번호(`keycloak_admin_password`), ERP API 키(`vdf_api_key`, `dodam_api_token`). Terraform이 만들고 출력하지 않는다(state에는 남는다).
+- 밤에 꺼졌다 켜지면 `venfit-demo.service`가 ERP·Keycloak과 MSS 규칙을 다시 올린다.
+- 보안 그룹: 터널 주소 2개의 IPsec(UDP 500·4500, ESP), 벤핏 VPC 대역(`vpc_cidr`)에서 오는 ERP API(`demo_erp_api_ports`, 8101·8201)와 Keycloak(8080)만 받는다. SSH 없음. 직원용 ERP 화면(8100·8200)은 열지 않고 SSM 포트 포워딩으로 본다.
+- EC2에서 strongSwan을 내리면(`sudo systemctl stop strongswan-starter`) ERP 호출이 바로 막힌다. "고객사가 VPN을 끊으면 차단" 장면에 쓴다.
+- `demo_erp_git_ref`나 `keycloak_image`를 바꾸면 시연 EC2가 새로 만들어진다(ERP·Keycloak 데이터도 처음부터). EIP는 그대로라 VPN 설정은 바뀌지 않는다.
 
-#### 노트북 설정 (Windows)
+#### 벤핏(BE) 연결 값
 
-1. WireGuard for Windows를 설치한다(https://www.wireguard.com/install/). 앱에서 **빈 터널 추가**를 누르면 키 쌍이 만들어진다. 화면의 **공개 키**를 복사한다.
-2. `terraform.tfvars`에 넣고 apply 한다. 노트북이 여러 대면 순서대로 10.40.200.2, .3 ... 주소를 받는다.
-   ```
-   demo_wg_peer_public_keys = ["<노트북 공개 키>"]
-   ```
-   **이 목록을 바꾸면 시연 EC2가 새로 만들어지고 EC2 공개 키도 바뀐다.** 바꾼 뒤에는 3번을 다시 한다. EIP는 그대로라 VPN 설정은 바뀌지 않는다.
-3. EC2가 켜진 뒤 EC2 공개 키와 접속 주소를 확인한다.
-   ```
-   aws ssm get-parameter --name /venfit-customer-a/demo-onprem/wireguard-public-key --query Parameter.Value --output text
-   terraform output demo_wg_endpoint
-   ```
-4. 1번 터널 설정을 아래처럼 채운다. `PrivateKey`는 앱이 만든 값을 그대로 둔다.
-   ```
-   [Interface]
-   PrivateKey = <앱이 만든 값>
-   Address = 10.40.200.2/32
+`terraform output demo_onprem_private_ip`의 IP를 쓴다(중지했다 켜도 바뀌지 않는다).
 
-   [Peer]
-   PublicKey = <3번의 EC2 공개 키>
-   Endpoint = <3번의 demo_wg_endpoint>
-   AllowedIPs = 10.30.0.0/16
-   PersistentKeepalive = 25
-   ```
-   `AllowedIPs`는 고객사 VPC 대역(`vpc_cidr`)만 넣는다. 다른 인터넷 트래픽은 터널로 가지 않는다.
-5. ERP와 Keycloak을 노트북에서 띄운다. 바깥(터널)에서 들어올 수 있게 `0.0.0.0`에서 듣게 한다.
-   ```
-   cd test-repo\mock_companies
-   python run.py --host 0.0.0.0
-   docker run -d --name keycloak -p 8080:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=<직접 정한 값> quay.io/keycloak/keycloak:26.8.2 start-dev
-   ```
-6. Windows 방화벽에서 고객사 VPC 대역에서 오는 것만 연다(관리자 PowerShell).
-   ```
-   New-NetFirewallRule -DisplayName "VenFit demo from AWS" -Direction Inbound -Protocol TCP -LocalPort 8101,8201,8080 -RemoteAddress 10.30.0.0/16 -Action Allow
-   ```
-7. 벤핏(BE) 비밀 값 `venfit-customer-a/erp`의 ERP 주소: VDF `http://10.40.200.2:8101/api`, 도담 `http://10.40.200.2:8201/erp`. Keycloak은 `http://10.40.200.2:8080`.
+- 비밀 값 `venfit-customer-a/erp`: VDF `http://<IP>:8101/api`, 도담 `http://<IP>:8201/erp`, API 키는 `venfit-customer-a/demo-onprem`의 `vdf_api_key`·`dodam_api_token`을 옮겨 적는다.
+- Keycloak: `http://<IP>:8080`
+
+#### 팀원 접속: SSM 포트 포워딩
+
+준비: AWS CLI와 [Session Manager 플러그인](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)을 설치하고, IAM 사용자에게 `ssm:StartSession` 권한이 있어야 한다. 시연 EC2가 켜진 근무시간에만 된다.
+
+```
+$ID = terraform output -raw demo_onprem_instance_id
+
+# 벤핏 화면: 내부 ALB (ALB 이름은 앱 Ingress가 만든 뒤 EC2 콘솔 → 로드 밸런서에서 확인)
+aws ssm start-session --target $ID --document-name AWS-StartPortForwardingSessionToRemoteHost --parameters "host=<내부 ALB DNS 이름>,portNumber=80,localPortNumber=8000"
+
+# Keycloak 관리 화면 (시연 EC2 자신의 8080)
+aws ssm start-session --target $ID --document-name AWS-StartPortForwardingSession --parameters "portNumber=8080,localPortNumber=8080"
+
+# 시연 ERP 직원용 화면: VDF 8100, 도담 8200
+aws ssm start-session --target $ID --document-name AWS-StartPortForwardingSession --parameters "portNumber=8100,localPortNumber=8100"
+```
+
+브라우저에서 `http://localhost:<localPortNumber>`로 연다. 명령 창을 닫으면 연결이 끊긴다.
+EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
 
 ## 운영 시간 (신청서 v4)
 

@@ -39,7 +39,7 @@ variable "enable_vpn" {
 }
 
 variable "enable_demo_onprem" {
-  description = "같은 계정에 시연용 온프레미스 VPC와 VPN 장비 역할 EC2(strongSwan + WireGuard)를 만든다. ERP·Keycloak은 노트북에서 돌린다"
+  description = "같은 계정에 시연용 온프레미스 VPC와 EC2(strongSwan, 시연 ERP, Keycloak)를 만든다"
   type        = bool
   default     = true
 }
@@ -57,26 +57,45 @@ variable "customer_gateway_ip" {
 }
 
 variable "demo_onprem_instance_type" {
-  description = "시연 EC2(VPN 장비 역할만) 크기"
+  description = "시연 EC2 크기. VPN 장비 + 시연 ERP(Kafka 2개 포함) + Keycloak을 함께 돌린다 (아키텍처 v2.0: t3.medium)"
   type        = string
-  default     = "t3.small"
+  default     = "t3.medium"
 }
 
-variable "demo_wg_peer_public_keys" {
-  description = "시연 EC2에 WireGuard로 붙을 노트북(ERP·Keycloak 실행)의 공개 키. 순서대로 10.40.200.2, .3 ... 주소를 받는다. 공개 키라 비밀 값이 아니다"
-  type        = list(string)
-  default     = []
-
-  validation {
-    condition     = alltrue([for k in var.demo_wg_peer_public_keys : can(regex("^[A-Za-z0-9+/]{43}=$", k))])
-    error_message = "WireGuard 공개 키는 44자 base64 문자열이다."
-  }
+variable "demo_erp_repo_url" {
+  description = "시연 ERP 코드 저장소 (test-repo, 공개). EC2가 첫 부팅 때 받는다"
+  type        = string
+  default     = "https://github.com/refactory-lgcns6th/test-repo.git"
 }
 
-variable "demo_wg_allowed_cidrs" {
-  description = "WireGuard(UDP 51820) 접속을 받을 대역. 노트북 IP가 바뀌므로 기본은 전체이고, WireGuard는 키가 맞지 않는 패킷에 응답하지 않는다"
-  type        = list(string)
-  default     = ["0.0.0.0/0"]
+variable "demo_erp_git_ref" {
+  description = "시연 ERP 커밋(또는 태그). 바꾸면 시연 EC2를 새로 만든다. 기본은 2026-12-15 develop 병합 커밋"
+  type        = string
+  default     = "4c837412f7111b4b2baf832c7b11710a8374a1b5"
+}
+
+variable "demo_erp_seed_data" {
+  description = "시연 ERP를 시연 데이터(PR-1042 등)와 함께 시작한다 (MOCK_ERP_DEMO=1, 볼륨이 비어 있을 때만)"
+  type        = bool
+  default     = true
+}
+
+variable "demo_erp_api_ports" {
+  description = "벤핏 VPC에서 열 시연 ERP의 벤핏용 API 포트 (VDF 8101 /api, 도담 8201 /erp). 직원용 화면(8100, 8200)은 열지 않고 SSM 포트 포워딩으로 본다"
+  type        = list(number)
+  default     = [8101, 8201]
+}
+
+variable "keycloak_image" {
+  description = "시연용 Keycloak 이미지 (quay.io에서 확인한 태그)"
+  type        = string
+  default     = "quay.io/keycloak/keycloak:26.8.2"
+}
+
+variable "keycloak_port" {
+  description = "시연 Keycloak HTTP 포트"
+  type        = number
+  default     = 8080
 }
 
 # ---------- EKS ----------

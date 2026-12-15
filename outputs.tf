@@ -47,19 +47,19 @@ output "demo_onprem_public_ip" {
   value       = one(aws_eip.demo_onprem[*].public_ip)
 }
 
-output "demo_wg_endpoint" {
-  description = "노트북 WireGuard 설정의 Endpoint (시연 EC2 EIP:51820)"
-  value       = var.enable_demo_onprem ? "${aws_eip.demo_onprem[0].public_ip}:${local.demo_wg_port}" : null
+output "demo_onprem_instance_id" {
+  description = "시연 EC2 인스턴스 ID (SSM 포트 포워딩의 --target)"
+  value       = one(aws_instance.demo_onprem[*].id)
 }
 
-output "demo_wg_public_key_parameter" {
-  description = "시연 EC2 WireGuard 공개 키가 들어 있는 SSM 파라미터 이름 (첫 부팅 뒤 채워짐)"
-  value       = one(aws_ssm_parameter.demo_wg_public_key[*].name)
+output "demo_onprem_private_ip" {
+  description = "시연 EC2 사설 IP. BE ERP 어댑터 주소(http://<IP>:8101/api, :8201/erp)와 Keycloak 주소(:8080)에 쓴다"
+  value       = one(aws_instance.demo_onprem[*].private_ip)
 }
 
-output "demo_wg_laptop_addresses" {
-  description = "노트북별 WireGuard 주소 (demo_wg_peer_public_keys 순서). BE의 ERP 주소에 쓴다"
-  value       = [for p in local.demo_wg_peers : p.address]
+output "demo_onprem_secret_name" {
+  description = "시연 Keycloak 관리자 비밀번호·ERP API 키가 든 비밀 값 이름 (값은 출력하지 않는다)"
+  value       = one(aws_secretsmanager_secret.demo_onprem[*].name)
 }
 
 output "onprem_cidr" {

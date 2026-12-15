@@ -1,20 +1,26 @@
 #!/bin/bash
-# 시연용 온프레미스 EC2 첫 부팅 설정 ("사내 VPN 장비" 역할만)
+# 시연용 온프레미스 EC2 첫 부팅 설정 (클라우드 아키텍처 v2.0: VPN 장비 + 시연 ERP + Keycloak)
 #   1) Secrets Manager(<name>/vpn)에서 터널 주소·사전 공유 키를 읽어 strongSwan 설정
-#   2) WireGuard 서버: 노트북(ERP·Keycloak 실행)이 여기로 붙는다
-#   3) 두 쪽 사이를 중계(IP 포워딩)
-# 비밀 값은 이 스크립트에 들어 있지 않다. 부팅할 때 읽거나 이 EC2 안에서 만든다.
+#   2) 시연 ERP(test-repo/mock_companies)를 정해진 커밋으로 받아 docker compose로 실행
+#   3) Keycloak(회사 SSO 역할) 실행
+#   4) venfit-demo.service: 밤에 꺼졌다 켜져도(근무시간 스케줄) ERP·Keycloak과 MSS 규칙을 다시 올린다
+# 비밀 값은 이 스크립트에 들어 있지 않다. 부팅할 때 Secrets Manager에서 읽는다.
 set -euo pipefail
 exec > /var/log/venfit-demo-onprem.log 2>&1
 
-export DEBIAN_FRONTEND=noninteractive
+export DEBIAN_FRONTEND=noninteractive HOME=/root
 apt-get update -y
-apt-get install -y strongswan strongswan-starter wireguard-tools iptables jq
+apt-get install -y strongswan strongswan-starter iptables jq git docker.io docker-compose-v2 docker-buildx
 snap install aws-cli --classic
 
-# 고객사 VPC <-> 노트북 패킷을 넘겨 준다
-echo "net.ipv4.ip_forward=1" > /etc/sysctl.d/90-venfit-forward.conf
-sysctl --system
+# ERP(Kafka 2개 포함)와 Keycloak이 메모리 4GB를 거의 다 쓰므로 스왑 2GB를 둔다
+if [ ! -f /swapfile ]; then
+  fallocate -l 2G /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+  echo "/swapfile none swap sw 0 0" >> /etc/fstab
+fi
+swapon -a
 
 %{ if vpn_secret_id != "" ~}
 SECRET=$(/snap/bin/aws secretsmanager get-secret-value --region ${region} \
@@ -27,8 +33,7 @@ AWS_CIDR=$(echo "$SECRET" | jq -r .aws_cidr)
 ONPREM_CIDR=$(echo "$SECRET" | jq -r .onprem_cidr)
 MY_PUBLIC_IP=$(echo "$SECRET" | jq -r .customer_ip)
 
-# 정적 경로 VPN. 온프레미스 쪽 대역(ONPREM_CIDR)에 노트북 WireGuard 대역이 들어 있다.
-# 터널 1을 쓰고, 터널 2는 대기(필요하면 ipsec up aws-tunnel2)
+# 정적 경로 VPN. 터널 1을 쓰고, 터널 2는 대기(필요하면 ipsec up aws-tunnel2)
 cat > /etc/ipsec.conf <<EOF
 config setup
   uniqueids=no
@@ -67,30 +72,78 @@ systemctl enable strongswan-starter
 systemctl restart strongswan-starter
 %{ endif ~}
 
-# WireGuard 키는 이 EC2 안에서 만든다. 공개 키만 SSM 파라미터에 적는다
+# ---------- 시연용 비밀 값 ----------
+DEMO=$(/snap/bin/aws secretsmanager get-secret-value --region ${region} \
+  --secret-id "${demo_secret_id}" --query SecretString --output text)
 umask 077
-mkdir -p /etc/wireguard
-if [ ! -f /etc/wireguard/private.key ]; then
-  wg genkey > /etc/wireguard/private.key
+mkdir -p /opt/venfit-demo
+
+# ---------- 시연 ERP: test-repo/mock_companies ----------
+if [ ! -d /opt/venfit-demo/erp/.git ]; then
+  git clone "${erp_repo_url}" /opt/venfit-demo/erp
 fi
-wg pubkey < /etc/wireguard/private.key > /etc/wireguard/public.key
-/snap/bin/aws ssm put-parameter --region ${region} --name "${wg_param_name}" \
-  --type String --overwrite --value "$(cat /etc/wireguard/public.key)"
+git -C /opt/venfit-demo/erp fetch --all --tags
+git -C /opt/venfit-demo/erp checkout --detach "${erp_git_ref}"
 
-# MSS를 줄여 VPN·WireGuard로 두 번 감싸도 큰 패킷이 끊기지 않게 한다
-cat > /etc/wireguard/wg0.conf <<EOF
-[Interface]
-Address = ${wg_address}/${wg_prefix_length}
-ListenPort = ${wg_port}
-PrivateKey = $(cat /etc/wireguard/private.key)
-PostUp = iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1300
-PostDown = iptables -t mangle -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1300
-%{ for p in wg_peers ~}
-
-[Peer]
-PublicKey = ${p.public_key}
-AllowedIPs = ${p.address}/32
-%{ endfor ~}
+# compose가 읽는 .env (API 키는 기본값 대신 Secrets Manager 값)
+cat > /opt/venfit-demo/erp/mock_companies/.env <<EOF
+VDF_API_KEY=$(echo "$DEMO" | jq -r .vdf_api_key)
+DODAM_API_TOKEN=$(echo "$DEMO" | jq -r .dodam_api_token)
+MOCK_ERP_DEMO=${erp_seed}
 EOF
 
-systemctl enable --now wg-quick@wg0
+# ---------- Keycloak (회사 SSO 역할) ----------
+mkdir -p /opt/venfit-demo/keycloak
+cat > /opt/venfit-demo/keycloak/keycloak.env <<EOF
+KC_BOOTSTRAP_ADMIN_USERNAME=admin
+KC_BOOTSTRAP_ADMIN_PASSWORD=$(echo "$DEMO" | jq -r .keycloak_admin_password)
+EOF
+
+cat > /opt/venfit-demo/keycloak/compose.yaml <<'EOF'
+services:
+  keycloak:
+    image: ${keycloak_image}
+    restart: unless-stopped
+    command: ["start-dev", "--http-port=${keycloak_port}"]
+    env_file: keycloak.env
+    ports:
+      - "${keycloak_port}:${keycloak_port}"
+EOF
+
+# ---------- 부팅마다 올리는 서비스 ----------
+# MSS를 줄여 VPN(IPsec)으로 감싼 큰 패킷이 끊기지 않게 한다.
+# 컨테이너 응답은 FORWARD, EC2 자신(SSM 포트 포워딩 등)의 패킷은 OUTPUT을 지난다.
+cat > /usr/local/sbin/venfit-demo-up <<'EOF'
+#!/bin/bash
+set -euo pipefail
+for CHAIN in FORWARD OUTPUT; do
+  RULE="-d ${aws_cidr} -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss ${mss_clamp_bytes}"
+  iptables -t mangle -C $CHAIN $RULE 2>/dev/null || iptables -t mangle -A $CHAIN $RULE
+done
+docker compose -f /opt/venfit-demo/erp/mock_companies/docker-compose.yml up -d
+docker compose -f /opt/venfit-demo/keycloak/compose.yaml up -d
+EOF
+chmod 755 /usr/local/sbin/venfit-demo-up
+
+cat > /etc/systemd/system/venfit-demo.service <<'EOF'
+[Unit]
+Description=Venfit demo on-prem: ERP, Keycloak, MSS clamp
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/venfit-demo-up
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl enable --now docker
+# 첫 부팅에만 이미지를 빌드한다(몇 분 걸린다). 이후 부팅은 venfit-demo.service가 올린다
+docker compose -f /opt/venfit-demo/erp/mock_companies/docker-compose.yml build
+systemctl daemon-reload
+systemctl enable --now venfit-demo.service
