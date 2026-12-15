@@ -56,17 +56,13 @@ resource "aws_secretsmanager_secret" "vpn" {
 resource "aws_secretsmanager_secret_version" "vpn" {
   count     = var.enable_vpn ? 1 : 0
   secret_id = aws_secretsmanager_secret.vpn[0].id
-  secret_string = jsonencode(merge(
-    {
-      tunnel1_address = aws_vpn_connection.this[0].tunnel1_address
-      tunnel2_address = aws_vpn_connection.this[0].tunnel2_address
-      tunnel1_psk     = aws_vpn_connection.this[0].tunnel1_preshared_key
-      tunnel2_psk     = aws_vpn_connection.this[0].tunnel2_preshared_key
-      aws_cidr        = var.vpc_cidr
-      onprem_cidr     = var.onprem_cidr
-      customer_ip     = local.customer_gateway_ip
-    },
-    # 시연용 Keycloak 관리자 비밀번호. 시연 EC2 역할은 이 비밀 하나만 읽으므로 여기에 같이 둔다
-    var.enable_demo_onprem ? { keycloak_admin_password = random_password.keycloak_admin[0].result } : {},
-  ))
+  secret_string = jsonencode({
+    tunnel1_address = aws_vpn_connection.this[0].tunnel1_address
+    tunnel2_address = aws_vpn_connection.this[0].tunnel2_address
+    tunnel1_psk     = aws_vpn_connection.this[0].tunnel1_preshared_key
+    tunnel2_psk     = aws_vpn_connection.this[0].tunnel2_preshared_key
+    aws_cidr        = var.vpc_cidr
+    onprem_cidr     = var.onprem_cidr
+    customer_ip     = local.customer_gateway_ip
+  })
 }

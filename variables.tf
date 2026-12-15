@@ -39,7 +39,7 @@ variable "enable_vpn" {
 }
 
 variable "enable_demo_onprem" {
-  description = "같은 계정에 시연용 온프레미스 VPC와 EC2(strongSwan, 시연 ERP, Keycloak)를 만든다"
+  description = "같은 계정에 시연용 온프레미스 VPC와 VPN 장비 역할 EC2(strongSwan + WireGuard)를 만든다. ERP·Keycloak은 노트북에서 돌린다"
   type        = bool
   default     = true
 }
@@ -56,27 +56,27 @@ variable "customer_gateway_ip" {
   default     = ""
 }
 
-variable "demo_erp_image" {
-  description = "시연용 ERP 컨테이너 이미지. 비우면 ERP 컨테이너를 띄우지 않는다"
+variable "demo_onprem_instance_type" {
+  description = "시연 EC2(VPN 장비 역할만) 크기"
   type        = string
-  default     = ""
+  default     = "t3.small"
 }
 
-variable "demo_erp_port" {
-  description = "시연용 ERP API 포트 (test-repo ERP 프로토타입 기본값)"
-  type        = number
-  default     = 8765
+variable "demo_wg_peer_public_keys" {
+  description = "시연 EC2에 WireGuard로 붙을 노트북(ERP·Keycloak 실행)의 공개 키. 순서대로 10.40.200.2, .3 ... 주소를 받는다. 공개 키라 비밀 값이 아니다"
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for k in var.demo_wg_peer_public_keys : can(regex("^[A-Za-z0-9+/]{43}=$", k))])
+    error_message = "WireGuard 공개 키는 44자 base64 문자열이다."
+  }
 }
 
-variable "keycloak_image" {
-  description = "시연용 Keycloak 이미지 (quay.io에서 확인한 태그)"
-  type        = string
-  default     = "quay.io/keycloak/keycloak:26.8.2"
-}
-
-variable "keycloak_port" {
-  type    = number
-  default = 8080
+variable "demo_wg_allowed_cidrs" {
+  description = "WireGuard(UDP 51820) 접속을 받을 대역. 노트북 IP가 바뀌므로 기본은 전체이고, WireGuard는 키가 맞지 않는 패킷에 응답하지 않는다"
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
 }
 
 # ---------- EKS ----------

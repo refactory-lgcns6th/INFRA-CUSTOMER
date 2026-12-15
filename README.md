@@ -13,7 +13,7 @@
 |---|---|---|
 | `network.tf` | VPC: 퍼블릭(NAT 1개만), 프라이빗(EKS 노드·내부 ALB), DB 서브넷. S3 게이트웨이 엔드포인트, 가상 프라이빗 게이트웨이 | 유료 인터페이스 엔드포인트 없음 |
 | `vpn.tf` | 고객 게이트웨이, Site-to-Site VPN(정적 경로), 터널 정보 비밀 값 | `enable_vpn`(기본 true) |
-| `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, EC2 t3.medium(strongSwan, 시연 ERP, Keycloak) | `enable_demo_onprem`(기본 true) |
+| `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, VPN 장비 역할 EC2 t3.small(strongSwan + WireGuard). ERP·Keycloak은 노트북에서 실행 | `enable_demo_onprem`(기본 true) |
 | `eks.tf` | EKS 1.35 + 관리형 노드 그룹(AL2023, Spot t3.large·t3a.large 3대) | 시연 주간만 온디맨드 |
 | `eks_addons.tf` | ALB 컨트롤러, External Secrets, EBS CSI + gp3 StorageClass, Argo CD(`argocd`), Jenkins(`cicd`) | `install_k8s_addons = true`일 때 |
 | `schedule.tf` | 평일 근무시간 스케줄: 노드 ASG 예약 조정, RDS·시연 EC2 시작·중지 | `enable_work_hours_schedule`(기본 true) |
@@ -77,13 +77,61 @@
 ## 온프레미스 연결 (Site-to-Site VPN)
 
 - 고객사 ERP와 회사 SSO는 온프레미스에 있고, 가상 프라이빗 게이트웨이 + Site-to-Site VPN(정적 경로)으로 연결한다. 프라이빗 라우팅 테이블에 경로가 전파된다.
-- 실제 고객사: `customer_gateway_ip`에 고객사 장비 공인 IP를 넣고 `enable_demo_onprem = false`.
-- 시연: `customer_gateway_ip`를 비워 두면 같은 계정의 시연용 VPC(`onprem_cidr`, 기본 10.40.0.0/16)에 EC2 t3.medium(Ubuntu 24.04) 1대를 만든다.
-  - 첫 부팅 때 Secrets Manager `venfit-customer-a/vpn`에서 터널 주소와 키를 읽어 strongSwan을 설정한다. 터널 1을 쓰고 터널 2는 대기한다.
-  - docker compose로 시연용 ERP(`demo_erp_image`, 포트 8765)와 Keycloak(포트 8080, 개발 모드)을 띄운다. Keycloak 관리자 비밀번호도 같은 비밀 값(`keycloak_admin_password`)에 있다.
-  - 보안 그룹: VPN 터널 바깥 주소 2개에서 오는 UDP 500·4500과 ESP만 받는다. ERP·Keycloak 포트는 고객사 VPC 대역에서만. SSH는 열지 않는다.
-  - 설치 로그: 인스턴스의 `/var/log/venfit-demo-onprem.log`
-- **VPN 사전 공유 키는 AWS가 만들고 Secrets Manager에 넣는다. 이 키와 Keycloak 관리자 비밀번호는 Terraform state에도 평문으로 남는다.** state 버킷 접근 권한을 좁게 유지한다.
+- 실제 고객사: `customer_gateway_ip`에 고객사 VPN 장비 공인 IP를 넣고 `enable_demo_onprem = false`.
+- **VPN 사전 공유 키는 AWS가 만들고 Secrets Manager `venfit-customer-a/vpn`에 넣는다. 이 키는 Terraform state에도 평문으로 남는다.** state 버킷 접근 권한을 좁게 유지한다.
+
+### 시연: ERP·Keycloak은 노트북, 벤핏만 AWS
+
+현업처럼 ERP와 SSO는 AWS에 올리지 않는다. 팀원 노트북을 "고객사 사내망"으로 보고 거기서 돌린다.
+노트북은 고정 공인 IP가 없어 VPN 장비로 바로 쓸 수 없으므로, 시연용 VPC(`onprem_cidr`, 기본 10.40.0.0/16)의 EC2 1대(`demo_onprem_instance_type`, 기본 t3.small, Ubuntu 24.04)가 **사내 VPN 장비 역할만** 한다.
+
+```
+EKS(ERP 어댑터) → 가상 프라이빗 게이트웨이 → Site-to-Site VPN → 시연 EC2(strongSwan)
+               → WireGuard → 노트북 10.40.200.2 (ERP gateway 8101·8201, Keycloak 8080)
+```
+
+- 시연 EC2는 첫 부팅 때 Secrets Manager에서 터널 정보를 읽어 strongSwan을 설정하고(터널 1 사용, 터널 2 대기), WireGuard 서버(UDP 51820)를 띄운다. 설치 로그: `/var/log/venfit-demo-onprem.log`
+- WireGuard 키는 EC2 안에서 만든다. **공개 키만** SSM 파라미터 `/venfit-customer-a/demo-onprem/wireguard-public-key`에 적는다.
+- 보안 그룹: 터널 주소 2개에서 오는 IPsec(UDP 500·4500, ESP), WireGuard UDP 51820(`demo_wg_allowed_cidrs`, 기본 전체. 키가 맞지 않는 패킷에는 응답하지 않는다)만 받는다. SSH 없음.
+- 노트북이 먼저 연결을 열기 때문에 노트북 IP가 바뀌어도 된다. **근무시간·시연 때 노트북이 켜져 있고 WireGuard가 연결되어 있어야** 벤핏이 ERP를 부를 수 있다.
+
+#### 노트북 설정 (Windows)
+
+1. WireGuard for Windows를 설치한다(https://www.wireguard.com/install/). 앱에서 **빈 터널 추가**를 누르면 키 쌍이 만들어진다. 화면의 **공개 키**를 복사한다.
+2. `terraform.tfvars`에 넣고 apply 한다. 노트북이 여러 대면 순서대로 10.40.200.2, .3 ... 주소를 받는다.
+   ```
+   demo_wg_peer_public_keys = ["<노트북 공개 키>"]
+   ```
+   **이 목록을 바꾸면 시연 EC2가 새로 만들어지고 EC2 공개 키도 바뀐다.** 바꾼 뒤에는 3번을 다시 한다. EIP는 그대로라 VPN 설정은 바뀌지 않는다.
+3. EC2가 켜진 뒤 EC2 공개 키와 접속 주소를 확인한다.
+   ```
+   aws ssm get-parameter --name /venfit-customer-a/demo-onprem/wireguard-public-key --query Parameter.Value --output text
+   terraform output demo_wg_endpoint
+   ```
+4. 1번 터널 설정을 아래처럼 채운다. `PrivateKey`는 앱이 만든 값을 그대로 둔다.
+   ```
+   [Interface]
+   PrivateKey = <앱이 만든 값>
+   Address = 10.40.200.2/32
+
+   [Peer]
+   PublicKey = <3번의 EC2 공개 키>
+   Endpoint = <3번의 demo_wg_endpoint>
+   AllowedIPs = 10.30.0.0/16
+   PersistentKeepalive = 25
+   ```
+   `AllowedIPs`는 고객사 VPC 대역(`vpc_cidr`)만 넣는다. 다른 인터넷 트래픽은 터널로 가지 않는다.
+5. ERP와 Keycloak을 노트북에서 띄운다. 바깥(터널)에서 들어올 수 있게 `0.0.0.0`에서 듣게 한다.
+   ```
+   cd test-repo\mock_companies
+   python run.py --host 0.0.0.0
+   docker run -d --name keycloak -p 8080:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=<직접 정한 값> quay.io/keycloak/keycloak:26.8.2 start-dev
+   ```
+6. Windows 방화벽에서 고객사 VPC 대역에서 오는 것만 연다(관리자 PowerShell).
+   ```
+   New-NetFirewallRule -DisplayName "VenFit demo from AWS" -Direction Inbound -Protocol TCP -LocalPort 8101,8201,8080 -RemoteAddress 10.30.0.0/16 -Action Allow
+   ```
+7. 벤핏(BE) 비밀 값 `venfit-customer-a/erp`의 ERP 주소: VDF `http://10.40.200.2:8101/api`, 도담 `http://10.40.200.2:8201/erp`. Keycloak은 `http://10.40.200.2:8080`.
 
 ## 운영 시간 (신청서 v4)
 

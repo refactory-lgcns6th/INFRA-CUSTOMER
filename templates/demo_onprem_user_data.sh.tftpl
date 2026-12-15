@@ -1,15 +1,20 @@
 #!/bin/bash
-# 시연용 온프레미스 EC2 첫 부팅 설정
+# 시연용 온프레미스 EC2 첫 부팅 설정 ("사내 VPN 장비" 역할만)
 #   1) Secrets Manager(<name>/vpn)에서 터널 주소·사전 공유 키를 읽어 strongSwan 설정
-#   2) docker compose로 시연용 ERP, Keycloak 실행
-# 비밀 값은 이 스크립트에 들어 있지 않다. 부팅할 때 읽는다.
+#   2) WireGuard 서버: 노트북(ERP·Keycloak 실행)이 여기로 붙는다
+#   3) 두 쪽 사이를 중계(IP 포워딩)
+# 비밀 값은 이 스크립트에 들어 있지 않다. 부팅할 때 읽거나 이 EC2 안에서 만든다.
 set -euo pipefail
 exec > /var/log/venfit-demo-onprem.log 2>&1
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y strongswan strongswan-starter jq docker.io docker-compose-v2
+apt-get install -y strongswan strongswan-starter wireguard-tools iptables jq
 snap install aws-cli --classic
+
+# 고객사 VPC <-> 노트북 패킷을 넘겨 준다
+echo "net.ipv4.ip_forward=1" > /etc/sysctl.d/90-venfit-forward.conf
+sysctl --system
 
 %{ if vpn_secret_id != "" ~}
 SECRET=$(/snap/bin/aws secretsmanager get-secret-value --region ${region} \
@@ -21,9 +26,9 @@ PSK2=$(echo "$SECRET" | jq -r .tunnel2_psk)
 AWS_CIDR=$(echo "$SECRET" | jq -r .aws_cidr)
 ONPREM_CIDR=$(echo "$SECRET" | jq -r .onprem_cidr)
 MY_PUBLIC_IP=$(echo "$SECRET" | jq -r .customer_ip)
-KC_PASSWORD=$(echo "$SECRET" | jq -r '.keycloak_admin_password // empty')
 
-# 정적 경로 VPN. 터널 1을 쓰고, 터널 2는 대기(필요하면 ipsec up aws-tunnel2)
+# 정적 경로 VPN. 온프레미스 쪽 대역(ONPREM_CIDR)에 노트북 WireGuard 대역이 들어 있다.
+# 터널 1을 쓰고, 터널 2는 대기(필요하면 ipsec up aws-tunnel2)
 cat > /etc/ipsec.conf <<EOF
 config setup
   uniqueids=no
@@ -60,36 +65,32 @@ EOF
 chmod 600 /etc/ipsec.secrets
 systemctl enable strongswan-starter
 systemctl restart strongswan-starter
-%{ else ~}
-KC_PASSWORD=""
 %{ endif ~}
 
-# 시연용 ERP, Keycloak
-mkdir -p /opt/venfit-demo
-cd /opt/venfit-demo
+# WireGuard 키는 이 EC2 안에서 만든다. 공개 키만 SSM 파라미터에 적는다
 umask 077
-cat > keycloak.env <<EOF
-KC_BOOTSTRAP_ADMIN_USERNAME=admin
-KC_BOOTSTRAP_ADMIN_PASSWORD=$KC_PASSWORD
+mkdir -p /etc/wireguard
+if [ ! -f /etc/wireguard/private.key ]; then
+  wg genkey > /etc/wireguard/private.key
+fi
+wg pubkey < /etc/wireguard/private.key > /etc/wireguard/public.key
+/snap/bin/aws ssm put-parameter --region ${region} --name "${wg_param_name}" \
+  --type String --overwrite --value "$(cat /etc/wireguard/public.key)"
+
+# MSS를 줄여 VPN·WireGuard로 두 번 감싸도 큰 패킷이 끊기지 않게 한다
+cat > /etc/wireguard/wg0.conf <<EOF
+[Interface]
+Address = ${wg_address}/${wg_prefix_length}
+ListenPort = ${wg_port}
+PrivateKey = $(cat /etc/wireguard/private.key)
+PostUp = iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1300
+PostDown = iptables -t mangle -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1300
+%{ for p in wg_peers ~}
+
+[Peer]
+PublicKey = ${p.public_key}
+AllowedIPs = ${p.address}/32
+%{ endfor ~}
 EOF
 
-cat > compose.yaml <<'EOF'
-services:
-%{ if erp_image != "" ~}
-  erp:
-    image: ${erp_image}
-    restart: unless-stopped
-    ports:
-      - "${erp_port}:${erp_port}"
-%{ endif ~}
-  keycloak:
-    image: ${keycloak_image}
-    restart: unless-stopped
-    command: ["start-dev", "--http-port=${keycloak_port}"]
-    env_file: keycloak.env
-    ports:
-      - "${keycloak_port}:${keycloak_port}"
-EOF
-
-systemctl enable --now docker
-docker compose up -d
+systemctl enable --now wg-quick@wg0

@@ -1,7 +1,23 @@
 # 시연용 온프레미스 (enable_demo_onprem = true 일 때만)
-# 같은 계정에 VPC를 따로 만들고, EC2 1대에 VPN 장비(strongSwan), 시연용 ERP, Keycloak을 올린다.
-# 고객사 VPC와는 Site-to-Site VPN(vpn.tf)으로만 연결한다. VPC 피어링은 쓰지 않는다.
-# SSH는 열지 않는다.
+# 현업처럼 ERP와 회사 SSO(Keycloak)는 AWS에 올리지 않고 팀원 노트북(=사내)에서 돌린다.
+# 노트북은 고정 공인 IP가 없어 Site-to-Site VPN 장비로 바로 쓸 수 없으므로,
+# 같은 계정의 별도 VPC에 EC2 1대를 "사내 VPN 장비" 역할로만 둔다.
+#
+#   EKS(ERP 어댑터) -> 가상 프라이빗 게이트웨이 -> Site-to-Site VPN -> 시연 EC2(strongSwan)
+#                   -> WireGuard -> 노트북(ERP gateway, Keycloak)
+#
+# 노트북이 먼저 WireGuard 연결을 열므로 노트북 IP가 바뀌어도 된다.
+# 고객사 VPC와는 VPN으로만 연결한다. VPC 피어링은 쓰지 않는다. SSH는 열지 않는다.
+
+locals {
+  # 노트북 WireGuard 대역: onprem_cidr 안의 /24 (기본 10.40.200.0/24). .1은 시연 EC2
+  demo_wg_cidr    = cidrsubnet(var.onprem_cidr, 8, 200)
+  demo_wg_port    = 51820
+  demo_wg_address = cidrhost(local.demo_wg_cidr, 1)
+  demo_wg_peers = [
+    for i, key in var.demo_wg_peer_public_keys : { public_key = key, address = cidrhost(local.demo_wg_cidr, i + 2) }
+  ]
+}
 
 resource "aws_vpc" "demo_onprem" {
   count                = var.enable_demo_onprem ? 1 : 0
@@ -51,10 +67,19 @@ resource "aws_eip" "demo_onprem" {
   tags   = { Name = "${local.name}-demo-onprem", Component = "demo-onprem" }
 }
 
-resource "random_password" "keycloak_admin" {
-  count   = var.enable_demo_onprem ? 1 : 0
-  length  = 24
-  special = false
+# 시연 EC2가 첫 부팅 때 WireGuard 키를 만들고 공개 키만 여기에 적는다(개인 키는 EC2 밖으로 나가지 않는다).
+# 노트북 설정할 때 이 값을 읽는다(README).
+resource "aws_ssm_parameter" "demo_wg_public_key" {
+  count       = var.enable_demo_onprem ? 1 : 0
+  name        = "/${local.name}/demo-onprem/wireguard-public-key"
+  description = "Demo on-prem EC2 WireGuard public key (written by the instance at first boot)"
+  type        = "String"
+  value       = "pending"
+  tags        = { Component = "demo-onprem" }
+
+  lifecycle {
+    ignore_changes = [value]
+  }
 }
 
 # ---------- 보안 그룹 ----------
@@ -62,7 +87,7 @@ resource "aws_security_group" "demo_onprem" {
   count       = var.enable_demo_onprem ? 1 : 0
   tags        = { Component = "demo-onprem" }
   name        = "${local.name}-demo-onprem"
-  description = "Demo on-prem: IPsec from VPN tunnels, ERP and Keycloak from customer VPC only"
+  description = "Demo on-prem VPN appliance: IPsec from VPN tunnels, WireGuard from laptops"
   vpc_id      = aws_vpc.demo_onprem[0].id
 
   dynamic "ingress" {
@@ -84,23 +109,15 @@ resource "aws_security_group" "demo_onprem" {
   }
 
   ingress {
-    description = "Demo ERP API from customer VPC"
-    protocol    = "tcp"
-    from_port   = var.demo_erp_port
-    to_port     = var.demo_erp_port
-    cidr_blocks = [var.vpc_cidr]
-  }
-
-  ingress {
-    description = "Keycloak from customer VPC"
-    protocol    = "tcp"
-    from_port   = var.keycloak_port
-    to_port     = var.keycloak_port
-    cidr_blocks = [var.vpc_cidr]
+    description = "WireGuard from laptops running ERP and Keycloak"
+    protocol    = "udp"
+    from_port   = local.demo_wg_port
+    to_port     = local.demo_wg_port
+    cidr_blocks = var.demo_wg_allowed_cidrs
   }
 
   egress {
-    description = "Package install, image pull, Secrets Manager, IPsec"
+    description = "Package install, Secrets Manager, SSM, IPsec, WireGuard"
     protocol    = "-1"
     from_port   = 0
     to_port     = 0
@@ -108,7 +125,7 @@ resource "aws_security_group" "demo_onprem" {
   }
 }
 
-# ---------- 인스턴스 역할: <name>/vpn 읽기만 ----------
+# ---------- 인스턴스 역할: <name>/vpn 읽기, WireGuard 공개 키 파라미터 쓰기만 ----------
 data "aws_iam_policy_document" "ec2_assume" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -125,18 +142,30 @@ resource "aws_iam_role" "demo_onprem" {
   assume_role_policy = data.aws_iam_policy_document.ec2_assume.json
 }
 
+data "aws_iam_policy_document" "demo_onprem" {
+  count = var.enable_demo_onprem ? 1 : 0
+
+  dynamic "statement" {
+    for_each = var.enable_vpn ? [1] : []
+    content {
+      sid       = "ReadVpnSecret"
+      actions   = ["secretsmanager:GetSecretValue"]
+      resources = [aws_secretsmanager_secret.vpn[0].arn]
+    }
+  }
+
+  statement {
+    sid       = "WriteWireGuardPublicKey"
+    actions   = ["ssm:PutParameter"]
+    resources = [aws_ssm_parameter.demo_wg_public_key[0].arn]
+  }
+}
+
 resource "aws_iam_role_policy" "demo_onprem" {
-  count = var.enable_demo_onprem && var.enable_vpn ? 1 : 0
-  name  = "read-vpn-secret"
-  role  = aws_iam_role.demo_onprem[0].id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = "secretsmanager:GetSecretValue"
-      Resource = aws_secretsmanager_secret.vpn[0].arn
-    }]
-  })
+  count  = var.enable_demo_onprem ? 1 : 0
+  name   = "vpn-appliance"
+  role   = aws_iam_role.demo_onprem[0].id
+  policy = data.aws_iam_policy_document.demo_onprem[0].json
 }
 
 resource "aws_iam_instance_profile" "demo_onprem" {
@@ -154,13 +183,13 @@ data "aws_ssm_parameter" "ubuntu_2404" {
 resource "aws_instance" "demo_onprem" {
   count                  = var.enable_demo_onprem ? 1 : 0
   ami                    = data.aws_ssm_parameter.ubuntu_2404[0].value
-  instance_type          = "t3.medium"
+  instance_type          = var.demo_onprem_instance_type
   subnet_id              = aws_subnet.demo_onprem[0].id
   vpc_security_group_ids = [aws_security_group.demo_onprem[0].id]
   iam_instance_profile   = aws_iam_instance_profile.demo_onprem[0].name
 
   root_block_device {
-    volume_size = 30
+    volume_size = 10
     volume_type = "gp3"
     encrypted   = true
     tags        = { Component = "demo-onprem" }
@@ -171,16 +200,18 @@ resource "aws_instance" "demo_onprem" {
   }
 
   user_data = templatefile("${path.module}/templates/demo_onprem_user_data.sh.tftpl", {
-    region         = var.region
-    vpn_secret_id  = var.enable_vpn ? aws_secretsmanager_secret.vpn[0].arn : ""
-    erp_image      = var.demo_erp_image
-    erp_port       = var.demo_erp_port
-    keycloak_image = var.keycloak_image
-    keycloak_port  = var.keycloak_port
+    region           = var.region
+    vpn_secret_id    = var.enable_vpn ? aws_secretsmanager_secret.vpn[0].arn : ""
+    wg_param_name    = aws_ssm_parameter.demo_wg_public_key[0].name
+    wg_address       = local.demo_wg_address
+    wg_prefix_length = split("/", local.demo_wg_cidr)[1]
+    wg_port          = local.demo_wg_port
+    wg_peers         = local.demo_wg_peers
   })
+  # 노트북 공개 키 목록을 바꾸면 인스턴스가 새로 만들어지고 EC2 WireGuard 키도 바뀐다(README)
   user_data_replace_on_change = true
 
-  # 시작할 때 터널 정보를 읽으므로 비밀 값이 먼저 있어야 한다
+  # 시작할 때 터널 정보를 읽고 공개 키를 쓰므로 비밀 값과 권한이 먼저 있어야 한다
   depends_on = [aws_secretsmanager_secret_version.vpn, aws_iam_role_policy.demo_onprem]
 
   lifecycle {
