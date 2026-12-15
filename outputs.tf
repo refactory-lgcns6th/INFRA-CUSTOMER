@@ -82,3 +82,8 @@ output "demo_onprem_secret_name" {
 output "onprem_cidr" {
   value = var.onprem_cidr
 }
+
+output "bedrock_app_profile_arns" {
+  description = "모델별 애플리케이션 추론 프로필 ARN. 에이전트 앱이 modelId로 쓴다(비용이 모델별로 나뉜다)"
+  value       = { for id, p in aws_bedrock_inference_profile.app : id => p.arn }
+}
