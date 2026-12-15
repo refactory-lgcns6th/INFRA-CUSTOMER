@@ -14,6 +14,10 @@ terraform {
       source  = "hashicorp/helm"
       version = "~> 2.16"
     }
+    kubernetes = {
+      source  = "hashicorp/kubernetes"
+      version = "~> 3.6"
+    }
   }
 }
 
@@ -44,6 +48,20 @@ provider "helm" {
         var.aws_profile != "" ? ["--profile", var.aws_profile] : []
       )
     }
+  }
+}
+
+# gp3 StorageClass 같은 클러스터 자원에 쓴다
+provider "kubernetes" {
+  host                   = module.eks.cluster_endpoint
+  cluster_ca_certificate = base64decode(module.eks.cluster_certificate_authority_data)
+  exec {
+    api_version = "client.authentication.k8s.io/v1beta1"
+    command     = "aws"
+    args = concat(
+      ["eks", "get-token", "--cluster-name", module.eks.cluster_name, "--region", var.region],
+      var.aws_profile != "" ? ["--profile", var.aws_profile] : []
+    )
   }
 }
 

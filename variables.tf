@@ -138,6 +138,13 @@ variable "install_k8s_addons" {
   default     = false
 }
 
+# ---------- LLM ----------
+variable "bedrock_model_ids" {
+  description = "에이전트가 부를 수 있는 Bedrock 기본 모델 ID. 서울은 Global 추론 프로필(global.<ID>)로만 부른다"
+  type        = list(string)
+  default     = ["anthropic.claude-haiku-5-5"]
+}
+
 # ---------- DB ----------
 variable "db_instance_class" {
   type    = string

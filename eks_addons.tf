@@ -1,4 +1,5 @@
 # 클러스터 위에 까는 공통 구성요소. 앱(BE·FE·에이전트)은 여기서 설치하지 않는다.
+# ALB 컨트롤러, External Secrets, EBS CSI(+gp3 StorageClass), Argo CD, Jenkins
 # 순서: 1) install_k8s_addons = false 로 apply (클러스터 생성)
 #       2) true 로 바꿔 다시 apply (Helm 설치)
 # OTel Collector·Phoenix 같은 관측 도구는 앱 배포 설정과 함께 둔다.
@@ -48,5 +49,92 @@ resource "helm_release" "external_secrets" {
   set {
     name  = "serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn"
     value = module.irsa_external_secrets.iam_role_arn
+  }
+}
+
+# ---------- EBS CSI: Jenkins 영구 볼륨용 ----------
+# 애드온 버전은 클러스터 버전의 기본값을 쓴다(지정하지 않음)
+resource "aws_eks_addon" "ebs_csi" {
+  count                    = var.install_k8s_addons ? 1 : 0
+  cluster_name             = module.eks.cluster_name
+  addon_name               = "aws-ebs-csi-driver"
+  service_account_role_arn = module.irsa_ebs_csi.iam_role_arn
+}
+
+resource "kubernetes_storage_class_v1" "gp3" {
+  count = var.install_k8s_addons ? 1 : 0
+
+  metadata {
+    name = "gp3"
+  }
+
+  storage_provisioner    = "ebs.csi.aws.com"
+  reclaim_policy         = "Delete"
+  volume_binding_mode    = "WaitForFirstConsumer"
+  allow_volume_expansion = true
+  parameters = {
+    type      = "gp3"
+    encrypted = "true"
+  }
+
+  depends_on = [aws_eks_addon.ebs_csi]
+}
+
+# ---------- Argo CD (GitOps) ----------
+# 화면은 ClusterIP로만 둔다. 접속은 port-forward 등(README). 로그인 설정은 이번 범위 밖
+resource "helm_release" "argocd" {
+  count            = var.install_k8s_addons ? 1 : 0
+  name             = "argo-cd"
+  namespace        = "argocd"
+  create_namespace = true
+  repository       = "https://argoproj.github.io/argo-helm"
+  chart            = "argo-cd"
+  version          = "10.20.12" # Argo CD v3.6.6
+
+  set {
+    name  = "server.service.type"
+    value = "ClusterIP"
+  }
+}
+
+# ---------- Jenkins (CI) ----------
+# 컨트롤러만 상주하고(executor 0), 빌드 에이전트는 kubernetes 플러그인이 필요할 때 파드로 띄운다.
+# 에이전트 파드는 서비스 계정 cicd:jenkins-push 로 ECR에 푸시한다(irsa.tf).
+resource "helm_release" "jenkins" {
+  count            = var.install_k8s_addons ? 1 : 0
+  name             = "jenkins"
+  namespace        = "cicd"
+  create_namespace = true
+  repository       = "https://charts.jenkins.io"
+  chart            = "jenkins"
+  version          = "5.15.11" # Jenkins 2.580.3
+
+  set {
+    name  = "controller.serviceType"
+    value = "ClusterIP"
+  }
+  set {
+    name  = "controller.numExecutors"
+    value = "0"
+  }
+  set {
+    name  = "persistence.storageClass"
+    value = kubernetes_storage_class_v1.gp3[0].metadata[0].name
+  }
+  set {
+    name  = "persistence.size"
+    value = "10Gi"
+  }
+  set {
+    name  = "serviceAccountAgent.create"
+    value = "true"
+  }
+  set {
+    name  = "serviceAccountAgent.name"
+    value = "jenkins-push"
+  }
+  set {
+    name  = "serviceAccountAgent.annotations.eks\\.amazonaws\\.com/role-arn"
+    value = module.irsa_jenkins_push.iam_role_arn
   }
 }

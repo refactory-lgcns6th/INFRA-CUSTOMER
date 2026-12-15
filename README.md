@@ -13,13 +13,13 @@
 | `vpn.tf` | 가상 프라이빗 게이트웨이, 고객 게이트웨이, Site-to-Site VPN(정적 경로) | 사전 공유 키는 Secrets Manager `<name>/vpn` |
 | `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, EC2(strongSwan, 시연 ERP, Keycloak) | `enable_demo_onprem`(기본 true) |
 | `eks.tf` | EKS 클러스터 + 관리형 노드 그룹 | 기본 t3.large 2대 |
-| `eks_addons.tf` | ALB 컨트롤러, External Secrets (Helm) | `install_k8s_addons = true`일 때 |
+| `eks_addons.tf` | ALB 컨트롤러, External Secrets, EBS CSI + gp3 StorageClass, Argo CD(`argocd`), Jenkins(`cicd`) | `install_k8s_addons = true`일 때 |
 | `schedule.tf` | 평일 근무시간 스케줄: 노드 ASG 예약 조정, RDS 시작·중지 | `enable_work_hours_schedule`(기본 true) |
-| `irsa.tf` | 파드별 IAM 역할: 에이전트(Bedrock), 백엔드(SES·SQS·S3), 미러링(S3) | 서비스 계정 `venfit:agent` 등 |
+| `irsa.tf` | 파드별 IAM 역할: 에이전트(Bedrock Haiku 5.5만), 백엔드(SES·SQS·S3), 동기화(S3), EBS CSI, Jenkins 푸시(ECR) | 서비스 계정 `venfit:agent`, `cicd:jenkins-push` 등 |
 | `rds.tf` | PostgreSQL 16 (pgvector 사용) | 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
 | `s3.tf` | `documents`(견적서·메일 원문), `mirror`(중앙 묶음 임시) | 견적서는 버전 보관 |
 | `messaging.tf` | SQS(PR 등록 완료 이벤트 + DLQ), SES 도메인 | 로그인은 고객사 SSO, 시연은 Keycloak |
-| `platform.tf` | ECR(backend, frontend, agent, mirror), 비밀 값 자리, 로그 그룹, 예산 | |
+| `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리, 로그 그룹, 예산 | `mirror` = 동기화 작업 |
 | `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할 | IAM 권한 없으면 버킷만 |
 
 테이블은 여기서 만들지 않는다. 사내 DB 스키마는 BE 레포 마이그레이션이 만든다.
@@ -48,6 +48,24 @@
    ```
 5. 본체 2차: `terraform.tfvars`에 `install_k8s_addons = true` → `terraform apply`
 6. `terraform output kubeconfig_command`로 kubectl 연결.
+
+## 배포 흐름과 클러스터 도구
+
+- 앱: GitHub → Jenkins(EKS `cicd`) → ECR → Argo CD(EKS `argocd`, GitOps) → EKS
+- Jenkins 컨트롤러는 executor 0으로 두고, 빌드는 kubernetes 플러그인이 필요할 때 에이전트 파드로 띄운다. 에이전트 서비스 계정 `cicd:jenkins-push`는 벤핏 앱 ECR 저장소에만 푸시할 수 있다. 컨트롤러 데이터는 gp3 10Gi 볼륨.
+- Argo CD·Jenkins 화면은 ClusterIP라 밖에서 바로 열 수 없다. `kubectl port-forward`로 연다.
+  ```
+  kubectl -n argocd port-forward svc/argo-cd-argocd-server 8080:80
+  kubectl -n cicd port-forward svc/jenkins 8081:8080
+  ```
+- Jenkinsfile, Argo CD 로그인·앱 등록은 이 레포 범위 밖이다.
+
+## LLM (Bedrock)
+
+- Claude Haiku 5.5만 쓴다(`bedrock_model_ids`, 기본 `anthropic.claude-haiku-5-5`). 모델 실험은 로컬에서 하고, AWS에서는 통합 테스트·시연·비용 측정만 한다.
+- 서울 리전은 Claude를 **Global 추론 프로필로만** 제공한다. 앱은 모델 ID로 `global.anthropic.claude-haiku-5-5`를 쓴다(`bedrock-runtime`).
+- 에이전트 역할은 그 추론 프로필과, 그 프로필을 거친 기반 모델 호출만 할 수 있다(AWS Global cross-Region inference IAM 예시와 같은 3단계).
+- Bedrock 콘솔에서 이 모델의 사용 신청(Model access)을 먼저 해야 한다.
 
 ## 온프레미스 연결 (Site-to-Site VPN)
 

@@ -19,6 +19,21 @@ module "irsa_alb_controller" {
   }
 }
 
+module "irsa_ebs_csi" {
+  source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
+  version = "~> 5.48"
+
+  role_name             = "${local.name}-ebs-csi"
+  attach_ebs_csi_policy = true
+
+  oidc_providers = {
+    main = {
+      provider_arn               = module.eks.oidc_provider_arn
+      namespace_service_accounts = ["kube-system:ebs-csi-controller-sa"]
+    }
+  }
+}
+
 module "irsa_external_secrets" {
   source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
   version = "~> 5.48"
@@ -35,17 +50,64 @@ module "irsa_external_secrets" {
   }
 }
 
-# ---------- 에이전트 서비스: Bedrock 호출 ----------
+# ---------- 에이전트 서비스: Bedrock 호출 (Claude Haiku 5.5만) ----------
+# 서울(ap-northeast-2)은 Claude 모델을 Global 추론 프로필로만 제공한다.
+# 앱은 모델 ID로 global.anthropic.claude-haiku-5-5 를 쓴다(bedrock-runtime).
+# AWS 문서의 Global cross-Region inference IAM 예시(3단계)를 그대로 따른다:
+#   1) 이 리전의 global 추론 프로필
+#   2) 이 리전의 기반 모델 (그 프로필을 거칠 때만)
+#   3) 리전 없는 기반 모델 ARN (그 프로필을 거칠 때만, RequestedRegion = unspecified)
+# Converse·ConverseStream API도 InvokeModel·InvokeModelWithResponseStream 권한으로 확인한다.
+locals {
+  bedrock_actions = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+  bedrock_profiles = {
+    for id in var.bedrock_model_ids :
+    id => "arn:aws:bedrock:${var.region}:${local.account_id}:inference-profile/global.${id}"
+  }
+}
+
 data "aws_iam_policy_document" "agent" {
   statement {
-    sid = "InvokeBedrock"
-    actions = [
-      "bedrock:InvokeModel",
-      "bedrock:InvokeModelWithResponseStream",
-      "bedrock:Converse",
-      "bedrock:ConverseStream",
-    ]
-    resources = ["*"]
+    sid       = "GlobalInferenceProfile"
+    actions   = local.bedrock_actions
+    resources = values(local.bedrock_profiles)
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [var.region]
+    }
+  }
+
+  statement {
+    sid       = "InRegionModelViaProfile"
+    actions   = local.bedrock_actions
+    resources = [for id in var.bedrock_model_ids : "arn:aws:bedrock:${var.region}::foundation-model/${id}"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [var.region]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "bedrock:InferenceProfileArn"
+      values   = values(local.bedrock_profiles)
+    }
+  }
+
+  statement {
+    sid       = "GlobalModelViaProfile"
+    actions   = local.bedrock_actions
+    resources = [for id in var.bedrock_model_ids : "arn:aws:bedrock:::foundation-model/${id}"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = ["unspecified"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "bedrock:InferenceProfileArn"
+      values   = values(local.bedrock_profiles)
+    }
   }
 }
 
@@ -143,6 +205,48 @@ module "irsa_mirror" {
     main = {
       provider_arn               = module.eks.oidc_provider_arn
       namespace_service_accounts = ["${local.app_namespace}:mirror"]
+    }
+  }
+}
+
+# ---------- Jenkins 빌드 에이전트: 벤핏 앱 ECR 저장소에만 푸시 ----------
+data "aws_iam_policy_document" "jenkins_push" {
+  statement {
+    sid       = "EcrLogin"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+  statement {
+    sid = "PushAppImages"
+    actions = [
+      "ecr:BatchCheckLayerAvailability",
+      "ecr:BatchGetImage",
+      "ecr:GetDownloadUrlForLayer",
+      "ecr:InitiateLayerUpload",
+      "ecr:UploadLayerPart",
+      "ecr:CompleteLayerUpload",
+      "ecr:PutImage",
+    ]
+    resources = [for r in aws_ecr_repository.app : r.arn]
+  }
+}
+
+resource "aws_iam_policy" "jenkins_push" {
+  name   = "${local.name}-jenkins-push"
+  policy = data.aws_iam_policy_document.jenkins_push.json
+}
+
+module "irsa_jenkins_push" {
+  source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
+  version = "~> 5.48"
+
+  role_name        = "${local.name}-jenkins-push"
+  role_policy_arns = { jenkins_push = aws_iam_policy.jenkins_push.arn }
+
+  oidc_providers = {
+    main = {
+      provider_arn               = module.eks.oidc_provider_arn
+      namespace_service_accounts = ["cicd:jenkins-push"]
     }
   }
 }
