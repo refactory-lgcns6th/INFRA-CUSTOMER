@@ -159,9 +159,21 @@ variable "install_k8s_addons" {
 
 # ---------- LLM ----------
 variable "bedrock_model_ids" {
-  description = "에이전트가 부를 수 있는 Bedrock 기본 모델 ID. 서울은 Global 추론 프로필(global.<ID>)로만 부른다"
+  description = "에이전트가 Global 교차 리전 추론(global.<ID>)으로 부를 모델. 기본은 Haiku 5.5만. 상위 모델(예: anthropic.claude-sonnet-5-5)이 필요하면 여기에 더한다. 요청이 해외 리전에서 처리될 수 있다"
   type        = list(string)
   default     = ["anthropic.claude-haiku-5-5"]
+}
+
+variable "bedrock_in_region_model_ids" {
+  description = "서울 리전 안에서 처리할 모델(국내 처리 정책용, 예: anthropic.claude-sonnet-5, anthropic.claude-opus-5). 기본은 비어 있다. 쓰기 전에 서울 리전 안 호출이 되는지 확인한다(README)"
+  type        = list(string)
+  default     = []
+}
+
+variable "enable_bedrock_app_profiles" {
+  description = "모델마다 애플리케이션 추론 프로필을 만들어 Component·Model 태그로 비용을 따로 본다"
+  type        = bool
+  default     = true
 }
 
 # ---------- DB ----------

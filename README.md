@@ -104,12 +104,22 @@
   ```
 - Jenkinsfile, Argo CD 로그인·앱 등록은 이 레포 범위 밖이다.
 
-## LLM (Bedrock)
+## LLM (Bedrock, 아키텍처 v2.0)
 
-- Claude Haiku 5.5만 쓴다(`bedrock_model_ids`, 기본 `anthropic.claude-haiku-5-5`). 모델 실험은 로컬에서 하고, AWS에서는 통합 테스트·시연·비용 측정만 한다.
-- 서울 리전은 Claude를 **Global 추론 프로필로만** 제공한다. 앱은 모델 ID로 `global.anthropic.claude-haiku-5-5`를 쓴다(`bedrock-runtime`).
-- 에이전트 역할은 그 추론 프로필과, 그 프로필을 거친 기반 모델 호출만 할 수 있다(AWS Global cross-Region inference IAM 예시와 같은 3단계).
-- Bedrock 콘솔에서 이 모델의 사용 신청(Model access)을 먼저 해야 한다.
+- 기본 모델은 **Claude Haiku 5.5**. 판단이 어려운 단계(예: 판정이 애매할 때)에서만 상위 모델로 올린다. "단계 → 모델" 표와 올리는 조건은 에이전트 앱 설정에 둔다. 모델을 바꿀 때 코드는 고치지 않는다.
+- 에이전트 역할만 Bedrock을 부를 수 있고, 아래 변수에 넣은 모델만 IAM에서 허용한다.
+
+| 변수 | 무엇 | 기본 |
+|---|---|---|
+| `bedrock_model_ids` | Global 교차 리전 추론으로 부를 모델. 상위 모델(예: `anthropic.claude-sonnet-5-5`)은 여기에 더한다 | `["anthropic.claude-haiku-5-5"]` |
+| `bedrock_in_region_model_ids` | 서울 리전 안에서 처리할 모델(국내 처리 정책). 예: `anthropic.claude-sonnet-5`, `anthropic.claude-opus-5` | `[]` |
+| `enable_bedrock_app_profiles` | 모델마다 애플리케이션 추론 프로필(태그 `Component = bedrock`, `Model = <ID>`) | `true` |
+
+- **리전:** 서울에서 Haiku 5.5와 Sonnet 5.5는 Global 프로필(`global.anthropic.claude-haiku-5-5` 등)로만 부를 수 있어서 요청이 해외 리전에서 처리될 수 있다. 호출은 고객사 계정 안에서 하고, Bedrock은 입력을 저장하거나 학습에 쓰지 않는다.
+- **국내 처리가 필요하면:** `bedrock_model_ids = []`, `bedrock_in_region_model_ids = ["anthropic.claude-sonnet-5"]`처럼 바꾼다. AWS 모델 카드의 서울 지원 표에는 Sonnet 5·Opus 5가 리전 안 지원으로 나오지만 같은 카드의 엔드포인트 표는 "N/A"라서, **계정 연결 뒤 서울에서 실제 호출이 되는지 먼저 확인한다.**
+- **비용 구분:** 앱은 모델 ID 대신 `terraform output bedrock_app_profile_arns`의 ARN을 `modelId`로 넘긴다. 그래야 Cost Explorer에서 모델별 비용이 태그로 나뉜다. 상위 모델은 앱의 호출 비율 상한과 예산 경보로 관리한다.
+- **확인 필요:** Global 프로필을 복사한 애플리케이션 추론 프로필을 부를 때 필요한 IAM 예시가 AWS 문서에 없다. 지금은 프로필 ARN과 기반 모델(프로필 조건)을 함께 허용했다. 계정 연결 뒤 실제 호출로 확인한다.
+- 모델 실험은 로컬에서 하고, AWS에서는 통합 테스트·시연·비용 측정만 한다. Bedrock 콘솔에서 쓸 모델의 사용 신청(Model access)을 먼저 한다.
 
 ## 보안 · 복구 (아키텍처 v2.0)
 
@@ -233,10 +243,11 @@ PR마다 `terraform fmt`, `validate`, `tflint`가 돈다(AWS 접속 없음). pla
   | `demo-onprem` | 시연용 VPC, EIP, EC2와 그 디스크 |
   | `storage` | S3(앱 버킷), ECR, Secrets Manager, gp3 볼륨(Jenkins) |
   | `messaging` | SQS, SES |
+  | `bedrock` | 애플리케이션 추론 프로필(모델별 Bedrock 호출 비용. 태그 `Model`로 모델 구분) |
   | `security` | CloudTrail과 그 S3·로그 그룹, GuardDuty, AWS Backup, VPC 흐름 로그 |
 
   - 태그는 **Billing 콘솔 → 비용 할당 태그(Cost allocation tags)에서 `Component`를 직접 활성화해야** Cost Explorer에 나온다. 활성화한 뒤 반영까지 최대 24시간 걸리고, 활성화 이전 비용에는 붙지 않는다. 첫 apply 직후에 켠다.
-  - Bedrock 호출 비용은 태그가 아니라 Cost Explorer의 서비스(Amazon Bedrock)로 본다.
+  - Bedrock 호출 비용은 애플리케이션 추론 프로필로 불렀을 때만 `Component = bedrock`·`Model` 태그로 나뉜다. 모델 ID로 직접 부르면 서비스(Amazon Bedrock) 합계로만 보인다.
 - 끝나면 `db_deletion_protection = false` → `terraform destroy`.
   - Backup 보관소는 복구 지점이 남아 있으면 지워지지 않는다. 보관 기간(7일)이 지나기를 기다리거나, 권한 있는 사람이 보관소 잠금을 풀고 복구 지점을 지운 뒤 destroy 한다.
   - CloudTrail 버킷에 로그가 남아 있으면 버킷이 지워지지 않는다. 버킷을 비운 뒤 destroy 한다.

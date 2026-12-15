@@ -22,7 +22,8 @@ budget_emails = ["you@example.com"]
 # demo_erp_git_ref = "4c837412f7111b4b2baf832c7b11710a8374a1b5"
 
 # 에이전트가 부를 Bedrock 모델 (서울은 global 추론 프로필로 호출)
-# bedrock_model_ids = ["anthropic.claude-haiku-5-5"]
+# bedrock_model_ids = ["anthropic.claude-haiku-5-5"]                            # 상위 모델이 필요하면 "anthropic.claude-sonnet-5-5" 추가
+# bedrock_in_region_model_ids = []                                               # 국내 처리: ["anthropic.claude-sonnet-5"] (서울 호출 확인 뒤)
 
 # 메일 도메인
 # ses_domain = "venfit-a.example.com"
