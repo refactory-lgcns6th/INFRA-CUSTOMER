@@ -10,6 +10,8 @@
 | 파일 | 자원 | 비고 |
 |---|---|---|
 | `network.tf` | 프라이빗 VPC, NAT 1개, S3 게이트웨이 엔드포인트 | 유료 인터페이스 엔드포인트 없음 |
+| `vpn.tf` | 가상 프라이빗 게이트웨이, 고객 게이트웨이, Site-to-Site VPN(정적 경로) | 사전 공유 키는 Secrets Manager `<name>/vpn` |
+| `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, EC2(strongSwan, 시연 ERP, Keycloak) | `enable_demo_onprem`(기본 true) |
 | `eks.tf` | EKS 클러스터 + 관리형 노드 그룹 | 기본 t3.large 2대 |
 | `eks_addons.tf` | ALB 컨트롤러, External Secrets (Helm) | `install_k8s_addons = true`일 때 |
 | `schedule.tf` | 평일 근무시간 스케줄: 노드 ASG 예약 조정, RDS 시작·중지 | `enable_work_hours_schedule`(기본 true) |
@@ -46,6 +48,17 @@
    ```
 5. 본체 2차: `terraform.tfvars`에 `install_k8s_addons = true` → `terraform apply`
 6. `terraform output kubeconfig_command`로 kubectl 연결.
+
+## 온프레미스 연결 (Site-to-Site VPN)
+
+- 고객사 ERP와 회사 SSO는 온프레미스에 있고, 가상 프라이빗 게이트웨이 + Site-to-Site VPN(정적 경로)으로 연결한다. 프라이빗 라우팅 테이블에 경로가 전파된다.
+- 실제 고객사: `customer_gateway_ip`에 고객사 장비 공인 IP를 넣고 `enable_demo_onprem = false`.
+- 시연: `customer_gateway_ip`를 비워 두면 같은 계정의 시연용 VPC(`onprem_cidr`, 기본 10.40.0.0/16)에 EC2 t3.medium(Ubuntu 24.04) 1대를 만든다.
+  - 첫 부팅 때 Secrets Manager `venfit-customer-a/vpn`에서 터널 주소와 키를 읽어 strongSwan을 설정한다. 터널 1을 쓰고 터널 2는 대기한다.
+  - docker compose로 시연용 ERP(`demo_erp_image`, 포트 8765)와 Keycloak(포트 8080, 개발 모드)을 띄운다. Keycloak 관리자 비밀번호도 같은 비밀 값(`keycloak_admin_password`)에 있다.
+  - 보안 그룹: VPN 터널 바깥 주소 2개에서 오는 UDP 500·4500과 ESP만 받는다. ERP·Keycloak 포트는 고객사 VPC 대역에서만. SSH는 열지 않는다.
+  - 설치 로그: 인스턴스의 `/var/log/venfit-demo-onprem.log`
+- **VPN 사전 공유 키는 AWS가 만들고 Secrets Manager에 넣는다. 이 키와 Keycloak 관리자 비밀번호는 Terraform state에도 평문으로 남는다.** state 버킷 접근 권한을 좁게 유지한다.
 
 ## 운영 시간 (신청서 v4)
 

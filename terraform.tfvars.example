@@ -14,5 +14,10 @@ budget_emails = ["you@example.com"]
 # 평일 근무시간 스케줄을 끌 때 (IAM 역할을 만들 수 없는 계정 등)
 # enable_work_hours_schedule = false
 
+# 온프레미스 연결. 실제 고객사 장비가 있으면 IP를 넣고 시연용 온프레미스를 끈다
+# customer_gateway_ip = "203.0.113.10"
+# enable_demo_onprem  = false
+# demo_erp_image      = "<계정>.dkr.ecr.ap-northeast-2.amazonaws.com/venfit-customer-a/demo-erp:<태그>"
+
 # 메일 도메인
 # ses_domain = "venfit-a.example.com"

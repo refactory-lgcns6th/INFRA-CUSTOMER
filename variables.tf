@@ -31,6 +31,54 @@ variable "azs" {
   default = ["ap-northeast-2a", "ap-northeast-2c"]
 }
 
+# ---------- Site-to-Site VPN / 시연용 온프레미스 ----------
+variable "enable_vpn" {
+  description = "고객사 온프레미스(ERP·SSO)와 Site-to-Site VPN으로 연결"
+  type        = bool
+  default     = true
+}
+
+variable "enable_demo_onprem" {
+  description = "같은 계정에 시연용 온프레미스 VPC와 EC2(strongSwan, 시연 ERP, Keycloak)를 만든다"
+  type        = bool
+  default     = true
+}
+
+variable "onprem_cidr" {
+  description = "온프레미스(또는 시연용 VPC) 대역. 고객사 VPC(vpc_cidr)와 겹치면 안 된다"
+  type        = string
+  default     = "10.40.0.0/16"
+}
+
+variable "customer_gateway_ip" {
+  description = "실제 고객사 VPN 장비의 공인 IP. 시연이면 비워 두고 시연 EC2의 EIP를 쓴다"
+  type        = string
+  default     = ""
+}
+
+variable "demo_erp_image" {
+  description = "시연용 ERP 컨테이너 이미지. 비우면 ERP 컨테이너를 띄우지 않는다"
+  type        = string
+  default     = ""
+}
+
+variable "demo_erp_port" {
+  description = "시연용 ERP API 포트 (test-repo ERP 프로토타입 기본값)"
+  type        = number
+  default     = 8765
+}
+
+variable "keycloak_image" {
+  description = "시연용 Keycloak 이미지 (quay.io에서 확인한 태그)"
+  type        = string
+  default     = "quay.io/keycloak/keycloak:26.8.2"
+}
+
+variable "keycloak_port" {
+  type    = number
+  default = 8080
+}
+
 # ---------- EKS ----------
 variable "eks_version" {
   description = "표준 지원 중인 버전만 쓴다. 확장 지원 버전은 클러스터 요금이 6배(시간당 0.60 USD). 1.35 표준 지원 종료 2027-03-27"
