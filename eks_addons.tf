@@ -8,7 +8,7 @@ resource "helm_release" "alb_controller" {
   namespace  = "kube-system"
   repository = "https://aws.github.io/eks-charts"
   chart      = "aws-load-balancer-controller"
-  version    = "1.10.1"
+  version    = "1.17.1" # 컨트롤러 v2.17.1. 3.x는 CRD 별도 적용과 IAM 정책 추가가 필요해 보류
 
   set {
     name  = "clusterName"
@@ -39,7 +39,7 @@ resource "helm_release" "external_secrets" {
   create_namespace = true
   repository       = "https://charts.external-secrets.io"
   chart            = "external-secrets"
-  version          = "0.10.7"
+  version          = "2.15.0" # 앱 매니페스트는 apiVersion external-secrets.io/v1 을 쓴다
 
   set {
     name  = "serviceAccount.name"
