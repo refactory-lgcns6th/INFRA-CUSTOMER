@@ -22,9 +22,10 @@ output "ecr_urls" {
 output "irsa_role_arns" {
   description = "앱 서비스 계정에 붙일 역할 (eks.amazonaws.com/role-arn)"
   value = {
-    agent   = module.irsa_agent.iam_role_arn
-    backend = module.irsa_backend.iam_role_arn
-    mirror  = module.irsa_mirror.iam_role_arn
+    agent        = module.irsa_agent.iam_role_arn
+    backend      = module.irsa_backend.iam_role_arn
+    mirror       = module.irsa_mirror.iam_role_arn
+    jenkins_push = module.irsa_jenkins_push.iam_role_arn
   }
 }
 

@@ -1,6 +1,7 @@
 # ---------- ECR: 앱 이미지 ----------
 locals {
-  app_images = ["backend", "frontend", "agent", "mirror"]
+  # mirror = 동기화 작업(중앙 변경분 받기). 이름은 그대로 둔다
+  app_images = ["backend", "frontend", "agent", "mirror", "erp-adapter", "crawler"]
 }
 
 resource "aws_ecr_repository" "app" {
@@ -44,7 +45,7 @@ resource "aws_secretsmanager_secret" "web_search" {
 
 # ---------- CloudWatch: 앱 로그 ----------
 resource "aws_cloudwatch_log_group" "app" {
-  for_each          = toset(["backend", "agent", "mirror", "event-handler", "scheduler"])
+  for_each          = toset(["backend", "agent", "mirror", "event-handler", "scheduler", "erp-adapter", "crawler"])
   name              = "/${local.name}/${each.key}"
   retention_in_days = var.log_retention_days
 }
