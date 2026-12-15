@@ -41,19 +41,21 @@ resource "aws_secretsmanager_secret" "central" {
   description = "중앙 배포 API 주소와 이 고객사의 키"
 }
 
+resource "aws_secretsmanager_secret" "slack" {
+  tags        = { Component = "storage" }
+  name        = "${local.name}/slack"
+  description = "관측 경보용 Slack 웹훅 주소"
+}
+
 resource "aws_secretsmanager_secret" "web_search" {
   tags        = { Component = "storage" }
   name        = "${local.name}/web-search"
   description = "메타데이터 탐색용 웹 검색 API 키"
 }
 
-# ---------- CloudWatch: 앱 로그 ----------
-resource "aws_cloudwatch_log_group" "app" {
-  for_each          = toset(["backend", "agent", "mirror", "event-handler", "scheduler", "erp-adapter", "crawler"])
-  tags              = { Component = "storage" }
-  name              = "/${local.name}/${each.key}"
-  retention_in_days = var.log_retention_days
-}
+# ---------- 로그 ----------
+# 앱 로그는 CloudWatch가 아니라 클러스터 안 Loki(저장은 S3 loki 버킷)에 둔다(아키텍처 v2.0).
+# CloudWatch에는 AWS가 만드는 로그(VPC 흐름 로그, EKS 제어부, CloudTrail)만 쌓는다.
 
 # ---------- 예산 ----------
 resource "aws_budgets_budget" "monthly" {

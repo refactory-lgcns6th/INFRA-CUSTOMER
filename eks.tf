@@ -24,9 +24,12 @@ module "eks" {
   enable_irsa                              = true
 
   cluster_addons = {
-    coredns                = {}
-    kube-proxy             = {}
-    vpc-cni                = {}
+    coredns    = {}
+    kube-proxy = {}
+    # 네트워크 정책(NetworkPolicy) 적용: 기본 거부, 온프레미스 대역은 ERP 어댑터만 (정책 자체는 앱 배포 설정)
+    vpc-cni = {
+      configuration_values = jsonencode({ enableNetworkPolicy = "true" })
+    }
     eks-pod-identity-agent = {}
   }
 

@@ -26,7 +26,24 @@ output "irsa_role_arns" {
     backend      = module.irsa_backend.iam_role_arn
     mirror       = module.irsa_mirror.iam_role_arn
     jenkins_push = module.irsa_jenkins_push.iam_role_arn
+    loki         = module.irsa_loki.iam_role_arn
+    grafana      = module.irsa_grafana.iam_role_arn
   }
+}
+
+output "secret_reader_role_arns" {
+  description = "네임스페이스별 secret-reader 서비스 계정 역할 (SecretStore auth.jwt.serviceAccountRef)"
+  value       = { for k, m in module.irsa_secret_reader : local.namespaces[k] => m.iam_role_arn }
+}
+
+output "namespaces" {
+  description = "앱 네임스페이스 (아키텍처 v2.0)"
+  value       = local.namespaces
+}
+
+output "s3_buckets" {
+  description = "앱 버킷 이름"
+  value       = { for k, b in aws_s3_bucket.this : k => b.bucket }
 }
 
 output "pr_events_queue_url" {

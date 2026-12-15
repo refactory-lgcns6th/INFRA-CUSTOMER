@@ -1,7 +1,14 @@
 # 파드별 IAM 역할 (IRSA). 앱 파드는 노드 권한이 아니라 자기 서비스 계정 역할만 쓴다.
 # 서비스 계정 이름(네임스페이스:이름)은 앱 배포 설정과 맞춘다.
+# 네임스페이스는 바깥으로 나가는 통신 규칙이 같은 것끼리 묶는다(클라우드 아키텍처 v2.0).
 locals {
-  app_namespace = "venfit"
+  namespaces = {
+    app           = "venfit-app"    # 웹·백엔드, 동기화 작업(mirror), 이벤트 처리기, 스케줄러
+    erp           = "venfit-erp"    # ERP 어댑터 (ERP와 통신하는 유일한 서비스)
+    agent         = "venfit-agent"  # 에이전트, Redis
+    crawl         = "venfit-crawl"  # 웹 탐색
+    observability = "observability" # Fluent Bit, Loki, Grafana, Phoenix, Falco, Trivy Operator
+  }
 }
 
 module "irsa_alb_controller" {
@@ -34,18 +41,46 @@ module "irsa_ebs_csi" {
   }
 }
 
-module "irsa_external_secrets" {
-  source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
-  version = "~> 5.48"
+# ---------- 비밀 값: 네임스페이스마다 자기 비밀 값만 ----------
+# External Secrets 컨트롤러에는 AWS 권한을 주지 않는다. 네임스페이스마다 SecretStore를 만들고
+# auth.jwt.serviceAccountRef 로 그 네임스페이스의 서비스 계정 secret-reader 역할을 쓴다(README).
+locals {
+  secret_reader_arns = {
+    app           = [aws_secretsmanager_secret.central.arn, aws_db_instance.this.master_user_secret[0].secret_arn]
+    erp           = [aws_secretsmanager_secret.erp.arn]
+    crawl         = [aws_secretsmanager_secret.web_search.arn]
+    observability = [aws_secretsmanager_secret.slack.arn]
+  }
+}
 
-  role_name                             = "${local.name}-external-secrets"
-  attach_external_secrets_policy        = true
-  external_secrets_secrets_manager_arns = ["arn:aws:secretsmanager:${var.region}:${local.account_id}:secret:${local.name}/*"]
+data "aws_iam_policy_document" "secret_reader" {
+  for_each = local.secret_reader_arns
+
+  statement {
+    sid       = "ReadOwnSecrets"
+    actions   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+    resources = each.value
+  }
+}
+
+resource "aws_iam_policy" "secret_reader" {
+  for_each = local.secret_reader_arns
+  name     = "${local.name}-secret-reader-${each.key}"
+  policy   = data.aws_iam_policy_document.secret_reader[each.key].json
+}
+
+module "irsa_secret_reader" {
+  source   = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
+  version  = "~> 5.48"
+  for_each = local.secret_reader_arns
+
+  role_name        = "${local.name}-secret-reader-${each.key}"
+  role_policy_arns = { read = aws_iam_policy.secret_reader[each.key].arn }
 
   oidc_providers = {
     main = {
       provider_arn               = module.eks.oidc_provider_arn
-      namespace_service_accounts = ["external-secrets:external-secrets"]
+      namespace_service_accounts = ["${local.namespaces[each.key]}:secret-reader"]
     }
   }
 }
@@ -126,12 +161,12 @@ module "irsa_agent" {
   oidc_providers = {
     main = {
       provider_arn               = module.eks.oidc_provider_arn
-      namespace_service_accounts = ["${local.app_namespace}:agent"]
+      namespace_service_accounts = ["${local.namespaces.agent}:agent"]
     }
   }
 }
 
-# ---------- 백엔드: SES 발송, SQS, S3 원문, 비밀 값 ----------
+# ---------- 백엔드: SES 발송, SQS, S3 원문, 감사 로그 ----------
 data "aws_iam_policy_document" "backend" {
   statement {
     sid       = "SendMail"
@@ -153,6 +188,12 @@ data "aws_iam_policy_document" "backend" {
     actions   = ["s3:ListBucket"]
     resources = [aws_s3_bucket.this["documents"].arn]
   }
+  # 감사 로그는 쓰기만 한다(읽기·지우기 없음)
+  statement {
+    sid       = "WriteAuditLog"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.this["audit"].arn}/*"]
+  }
 }
 
 resource "aws_iam_policy" "backend" {
@@ -170,7 +211,7 @@ module "irsa_backend" {
   oidc_providers = {
     main = {
       provider_arn               = module.eks.oidc_provider_arn
-      namespace_service_accounts = ["${local.app_namespace}:backend", "${local.app_namespace}:event-handler", "${local.app_namespace}:scheduler"]
+      namespace_service_accounts = ["${local.namespaces.app}:backend", "${local.namespaces.app}:event-handler", "${local.namespaces.app}:scheduler"]
     }
   }
 }
@@ -204,7 +245,7 @@ module "irsa_mirror" {
   oidc_providers = {
     main = {
       provider_arn               = module.eks.oidc_provider_arn
-      namespace_service_accounts = ["${local.app_namespace}:mirror"]
+      namespace_service_accounts = ["${local.namespaces.app}:mirror"]
     }
   }
 }
@@ -229,6 +270,12 @@ data "aws_iam_policy_document" "jenkins_push" {
     ]
     resources = [for r in aws_ecr_repository.app : r.arn]
   }
+  # 5단계 SBOM 보관. 쓰기만 한다
+  statement {
+    sid       = "WriteSbom"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.this["sbom"].arn}/*"]
+  }
 }
 
 resource "aws_iam_policy" "jenkins_push" {
@@ -247,6 +294,92 @@ module "irsa_jenkins_push" {
     main = {
       provider_arn               = module.eks.oidc_provider_arn
       namespace_service_accounts = ["cicd:jenkins-push"]
+    }
+  }
+}
+
+# ---------- 관측: Loki(로그를 S3에 저장) ----------
+data "aws_iam_policy_document" "loki" {
+  statement {
+    sid       = "LokiObjects"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.this["loki"].arn}/*"]
+  }
+  statement {
+    sid       = "ListLoki"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.this["loki"].arn]
+  }
+}
+
+resource "aws_iam_policy" "loki" {
+  name   = "${local.name}-loki"
+  policy = data.aws_iam_policy_document.loki.json
+}
+
+module "irsa_loki" {
+  source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
+  version = "~> 5.48"
+
+  role_name        = "${local.name}-loki"
+  role_policy_arns = { loki = aws_iam_policy.loki.arn }
+
+  oidc_providers = {
+    main = {
+      provider_arn               = module.eks.oidc_provider_arn
+      namespace_service_accounts = ["${local.namespaces.observability}:loki"]
+    }
+  }
+}
+
+# ---------- 관측: Grafana(CloudWatch 지표 읽기) ----------
+# Grafana CloudWatch 데이터 소스 문서의 "Metrics-only permissions" 예시 그대로
+data "aws_iam_policy_document" "grafana" {
+  statement {
+    sid = "AllowReadingMetricsFromCloudWatch"
+    actions = [
+      "cloudwatch:DescribeAlarmsForMetric",
+      "cloudwatch:DescribeAlarmHistory",
+      "cloudwatch:DescribeAlarms",
+      "cloudwatch:ListMetrics",
+      "cloudwatch:GetMetricData",
+      "cloudwatch:GetInsightRuleReport",
+    ]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "AllowReadingTagsInstancesRegionsFromEC2"
+    actions   = ["ec2:DescribeTags", "ec2:DescribeInstances", "ec2:DescribeRegions"]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "AllowReadingResourcesForTags"
+    actions   = ["tag:GetResources"]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "AllowReadingResourceMetricsFromPerformanceInsights"
+    actions   = ["pi:GetResourceMetrics"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_policy" "grafana" {
+  name   = "${local.name}-grafana"
+  policy = data.aws_iam_policy_document.grafana.json
+}
+
+module "irsa_grafana" {
+  source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
+  version = "~> 5.48"
+
+  role_name        = "${local.name}-grafana"
+  role_policy_arns = { grafana = aws_iam_policy.grafana.arn }
+
+  oidc_providers = {
+    main = {
+      provider_arn               = module.eks.oidc_provider_arn
+      namespace_service_accounts = ["${local.namespaces.observability}:grafana"]
     }
   }
 }
