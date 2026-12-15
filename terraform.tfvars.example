@@ -17,7 +17,9 @@ budget_emails = ["you@example.com"]
 # 온프레미스 연결. 실제 고객사 장비가 있으면 IP를 넣고 시연용 온프레미스를 끈다
 # customer_gateway_ip = "203.0.113.10"
 # enable_demo_onprem  = false
-# demo_erp_image      = "<계정>.dkr.ecr.ap-northeast-2.amazonaws.com/venfit-customer-a/demo-erp:<태그>"
+
+# 시연: ERP·Keycloak을 돌리는 노트북의 WireGuard 공개 키 (README "노트북 설정")
+# demo_wg_peer_public_keys = ["<노트북 WireGuard 공개 키 44자>"]
 
 # 에이전트가 부를 Bedrock 모델 (서울은 global 추론 프로필로 호출)
 # bedrock_model_ids = ["anthropic.claude-haiku-5-5"]

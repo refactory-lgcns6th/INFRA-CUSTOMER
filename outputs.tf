@@ -47,6 +47,21 @@ output "demo_onprem_public_ip" {
   value       = one(aws_eip.demo_onprem[*].public_ip)
 }
 
+output "demo_wg_endpoint" {
+  description = "노트북 WireGuard 설정의 Endpoint (시연 EC2 EIP:51820)"
+  value       = var.enable_demo_onprem ? "${aws_eip.demo_onprem[0].public_ip}:${local.demo_wg_port}" : null
+}
+
+output "demo_wg_public_key_parameter" {
+  description = "시연 EC2 WireGuard 공개 키가 들어 있는 SSM 파라미터 이름 (첫 부팅 뒤 채워짐)"
+  value       = one(aws_ssm_parameter.demo_wg_public_key[*].name)
+}
+
+output "demo_wg_laptop_addresses" {
+  description = "노트북별 WireGuard 주소 (demo_wg_peer_public_keys 순서). BE의 ERP 주소에 쓴다"
+  value       = [for p in local.demo_wg_peers : p.address]
+}
+
 output "onprem_cidr" {
   value = var.onprem_cidr
 }
