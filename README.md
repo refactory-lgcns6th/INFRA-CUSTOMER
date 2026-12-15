@@ -11,7 +11,8 @@
 
 | 파일 | 자원 | 비고 |
 |---|---|---|
-| `network.tf` | VPC: 퍼블릭(NAT 1개만), 프라이빗(EKS 노드·내부 ALB), DB 서브넷. S3 게이트웨이 엔드포인트, 가상 프라이빗 게이트웨이 | 유료 인터페이스 엔드포인트 없음 |
+| `network.tf` | VPC: 퍼블릭(NAT 1개만), 프라이빗(EKS 노드·내부 ALB), DB 서브넷. S3 게이트웨이 엔드포인트, 가상 프라이빗 게이트웨이, VPC 흐름 로그 | 유료 인터페이스 엔드포인트 없음 |
+| `security.tf` | CloudTrail(S3 + CloudWatch Logs), GuardDuty, AWS Backup(RDS, 보관소 잠금) | 항목별 `enable_*`(기본 true) |
 | `vpn.tf` | 고객 게이트웨이, Site-to-Site VPN(정적 경로), 터널 정보 비밀 값 | `enable_vpn`(기본 true) |
 | `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, EC2 t3.medium(strongSwan + 시연 ERP + Keycloak), 시연용 비밀 값. 팀원은 SSM 포트 포워딩으로 접속 | `enable_demo_onprem`(기본 true) |
 | `eks.tf` | EKS 1.35 + 관리형 노드 그룹(AL2023, Spot t3.large·t3a.large 3대) | 시연 주간만 온디맨드 |
@@ -73,6 +74,21 @@
 - 서울 리전은 Claude를 **Global 추론 프로필로만** 제공한다. 앱은 모델 ID로 `global.anthropic.claude-haiku-5-5`를 쓴다(`bedrock-runtime`).
 - 에이전트 역할은 그 추론 프로필과, 그 프로필을 거친 기반 모델 호출만 할 수 있다(AWS Global cross-Region inference IAM 예시와 같은 3단계).
 - Bedrock 콘솔에서 이 모델의 사용 신청(Model access)을 먼저 해야 한다.
+
+## 보안 · 복구 (아키텍처 v2.0)
+
+| 구성 | 하는 일 | 변수 |
+|---|---|---|
+| CloudTrail | 다중 리전 트레일, 관리 이벤트만. S3(`venfit-customer-a-cloudtrail-<계정>`, 90일)에 보관하고 CloudWatch Logs(`/venfit-customer-a/cloudtrail`, 7일)에도 보낸다. 로그 파일 무결성 검증 켬 | `enable_cloudtrail`, `cloudtrail_s3_retention_days` |
+| GuardDuty | 위협 탐지. 보호 기능은 계정 기본값을 따른다 | `enable_guardduty` |
+| AWS Backup | RDS를 평일 12:00(KST)에 백업, 7일 보관. 보관소 잠금(거버넌스 모드)으로 보관 기간 안에는 지울 수 없다 | `enable_backup`, `backup_retention_days` |
+| VPC 흐름 로그 | 모든 트래픽, 10분 단위 → CloudWatch Logs(7일) | `enable_flow_logs` |
+| EKS 제어부 로그 | audit·api·authenticator → CloudWatch Logs(7일) | `log_retention_days` |
+
+- CloudTrail, 흐름 로그, Backup은 서비스용 IAM 역할을 만든다. 역할을 만들 수 없는 계정이면 해당 `enable_*`를 `false`로 둔다.
+- 계정에 탐지기나 조직 트레일이 이미 있으면 GuardDuty는 끄고, CloudTrail은 중복 비용(두 번째 트레일의 관리 이벤트는 유료)을 확인한다.
+- 탐지 알림(CloudWatch 경보 → Slack)은 관측 작업에서 붙인다.
+- 하지 않는 것: Network Firewall, WAF(입구가 내부 ALB), SIEM.
 
 ## 온프레미스 연결 (Site-to-Site VPN)
 
@@ -181,10 +197,13 @@ PR마다 `terraform fmt`, `validate`, `tflint`가 돈다(AWS 접속 없음). pla
   | `demo-onprem` | 시연용 VPC, EIP, EC2와 그 디스크 |
   | `storage` | S3, ECR, Secrets Manager, CloudWatch 로그, gp3 볼륨(Jenkins) |
   | `messaging` | SQS, SES |
+  | `security` | CloudTrail과 그 S3·로그 그룹, GuardDuty, AWS Backup, VPC 흐름 로그 |
 
   - 태그는 **Billing 콘솔 → 비용 할당 태그(Cost allocation tags)에서 `Component`를 직접 활성화해야** Cost Explorer에 나온다. 활성화한 뒤 반영까지 최대 24시간 걸리고, 활성화 이전 비용에는 붙지 않는다. 첫 apply 직후에 켠다.
   - Bedrock 호출 비용은 태그가 아니라 Cost Explorer의 서비스(Amazon Bedrock)로 본다.
 - 끝나면 `db_deletion_protection = false` → `terraform destroy`.
+  - Backup 보관소는 복구 지점이 남아 있으면 지워지지 않는다. 보관 기간(7일)이 지나기를 기다리거나, 권한 있는 사람이 보관소 잠금을 풀고 복구 지점을 지운 뒤 destroy 한다.
+  - CloudTrail 버킷에 로그가 남아 있으면 버킷이 지워지지 않는다. 버킷을 비운 뒤 destroy 한다.
 
 ## 지킬 것
 
