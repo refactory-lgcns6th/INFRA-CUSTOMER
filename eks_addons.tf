@@ -27,6 +27,11 @@ resource "helm_release" "alb_controller" {
     name  = "serviceAccount.name"
     value = "aws-load-balancer-controller"
   }
+  # 컨트롤러가 만드는 ALB·대상 그룹·보안 그룹에 붙는 비용 측정 태그
+  set {
+    name  = "defaultTags.Component"
+    value = "alb"
+  }
   set {
     name  = "serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn"
     value = module.irsa_alb_controller.iam_role_arn
@@ -56,6 +61,7 @@ resource "helm_release" "external_secrets" {
 # 애드온 버전은 클러스터 버전의 기본값을 쓴다(지정하지 않음)
 resource "aws_eks_addon" "ebs_csi" {
   count                    = var.install_k8s_addons ? 1 : 0
+  tags                     = { Component = "eks" }
   cluster_name             = module.eks.cluster_name
   addon_name               = "aws-ebs-csi-driver"
   service_account_role_arn = module.irsa_ebs_csi.iam_role_arn
@@ -73,8 +79,9 @@ resource "kubernetes_storage_class_v1" "gp3" {
   volume_binding_mode    = "WaitForFirstConsumer"
   allow_volume_expansion = true
   parameters = {
-    type      = "gp3"
-    encrypted = "true"
+    type               = "gp3"
+    encrypted          = "true"
+    tagSpecification_1 = "Component=storage"
   }
 
   depends_on = [aws_eks_addon.ebs_csi]

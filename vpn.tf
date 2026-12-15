@@ -15,7 +15,7 @@ resource "aws_customer_gateway" "this" {
   ip_address = local.customer_gateway_ip
   type       = "ipsec.1"
 
-  tags = { Name = "${local.name}-cgw" }
+  tags = { Name = "${local.name}-cgw", Component = "vpn" }
 
   lifecycle {
     precondition {
@@ -36,7 +36,7 @@ resource "aws_vpn_connection" "this" {
   local_ipv4_network_cidr  = var.onprem_cidr # 고객 게이트웨이(온프레미스) 쪽
   remote_ipv4_network_cidr = var.vpc_cidr    # AWS 쪽
 
-  tags = { Name = "${local.name}-vpn" }
+  tags = { Name = "${local.name}-vpn", Component = "vpn" }
 }
 
 resource "aws_vpn_connection_route" "onprem" {
@@ -48,6 +48,7 @@ resource "aws_vpn_connection_route" "onprem" {
 # ---------- 터널 정보와 사전 공유 키 ----------
 resource "aws_secretsmanager_secret" "vpn" {
   count       = var.enable_vpn ? 1 : 0
+  tags        = { Component = "vpn" }
   name        = "${local.name}/vpn"
   description = "Site-to-Site VPN 터널 주소와 사전 공유 키 (state에도 남음)"
 }

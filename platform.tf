@@ -6,6 +6,7 @@ locals {
 
 resource "aws_ecr_repository" "app" {
   for_each             = toset(local.app_images)
+  tags                 = { Component = "storage" }
   name                 = "${local.name}/${each.key}"
   image_tag_mutability = "IMMUTABLE"
 
@@ -29,16 +30,19 @@ resource "aws_ecr_lifecycle_policy" "app" {
 
 # ---------- Secrets Manager: 자리만 (값은 코드에 넣지 않음) ----------
 resource "aws_secretsmanager_secret" "erp" {
+  tags        = { Component = "storage" }
   name        = "${local.name}/erp"
   description = "ERP API 주소·키"
 }
 
 resource "aws_secretsmanager_secret" "central" {
+  tags        = { Component = "storage" }
   name        = "${local.name}/central"
   description = "중앙 배포 API 주소와 이 고객사의 키"
 }
 
 resource "aws_secretsmanager_secret" "web_search" {
+  tags        = { Component = "storage" }
   name        = "${local.name}/web-search"
   description = "메타데이터 탐색용 웹 검색 API 키"
 }
@@ -46,6 +50,7 @@ resource "aws_secretsmanager_secret" "web_search" {
 # ---------- CloudWatch: 앱 로그 ----------
 resource "aws_cloudwatch_log_group" "app" {
   for_each          = toset(["backend", "agent", "mirror", "event-handler", "scheduler", "erp-adapter", "crawler"])
+  tags              = { Component = "storage" }
   name              = "/${local.name}/${each.key}"
   retention_in_days = var.log_retention_days
 }

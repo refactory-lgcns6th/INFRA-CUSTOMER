@@ -5,6 +5,7 @@ module "eks" {
   version = "20.37.2" # v20 마지막 버전. v21은 AWS provider 6.x가 필요하다
 
   cluster_name    = local.name
+  tags            = { Component = "eks" }
   cluster_version = var.eks_version
 
   vpc_id     = module.vpc.vpc_id
@@ -35,6 +36,7 @@ module "eks" {
       desired_size   = var.node_desired
       max_size       = var.node_max
       disk_size      = 30
+      tags           = { Component = "nodes" } # 노드 EC2·EBS에도 붙는다
     }
   }
 }

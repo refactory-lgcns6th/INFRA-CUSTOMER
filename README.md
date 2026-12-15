@@ -1,33 +1,35 @@
 # INFRA-CUSTOMER
 
-**사내 설치형 벤핏** 인프라(Terraform). 고객사 계정에 설치하는 구성이다.
-프로젝트에서는 부트캠프 AWS 계정(IAM 사용자)을 **고객사 A**로 가정해 설치한다.
-벤핏 중앙 서버 인프라는 [INFRA-CENTRAL](https://github.com/refactory-lgcns6th/INFRA-CENTRAL) 레포에 있고, 두 레포는 서로 참조하지 않는다.
-둘 사이는 네트워크 연결 없이 중앙 배포 API(HTTPS) 하나로만 이어진다.
+**사내 설치형 벤핏** 인프라(Terraform). 벤핏은 SaaS가 아니라 고객사 AWS 계정에 설치하는 제품이다.
+프로젝트에서는 교육용 AWS 계정을 **고객사 A**로 보고 설치한다(서울 리전, 가용 영역 a·c). 기준 문서는 클라우드 아키텍처 v1.9와 사용 신청서 v4다.
+
+- 거래 내용은 고객사 밖으로 나가지 않는다. 중앙에는 관리자가 승인한 신호(사업자번호, 품목)만 올라간다.
+- 벤핏 중앙 서버 인프라는 [INFRA-CENTRAL](https://github.com/refactory-lgcns6th/INFRA-CENTRAL)에 있고, 두 레포는 서로 참조하지 않는다. 연결은 항상 고객사가 먼저 중앙 배포 API(HTTPS)를 부르는 것뿐이다.
+- 입구는 **내부 ALB 하나**다. 사용자는 사내망에서 VPN을 거쳐 들어온다. 고객사 ERP와 회사 SSO는 온프레미스에 있고 Site-to-Site VPN으로 잇는다.
 
 ## 만드는 것
 
 | 파일 | 자원 | 비고 |
 |---|---|---|
-| `network.tf` | 프라이빗 VPC, NAT 1개, S3 게이트웨이 엔드포인트 | 유료 인터페이스 엔드포인트 없음 |
-| `vpn.tf` | 가상 프라이빗 게이트웨이, 고객 게이트웨이, Site-to-Site VPN(정적 경로) | 사전 공유 키는 Secrets Manager `<name>/vpn` |
-| `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, EC2(strongSwan, 시연 ERP, Keycloak) | `enable_demo_onprem`(기본 true) |
-| `eks.tf` | EKS 클러스터 + 관리형 노드 그룹 | 기본 t3.large 2대 |
+| `network.tf` | VPC: 퍼블릭(NAT 1개만), 프라이빗(EKS 노드·내부 ALB), DB 서브넷. S3 게이트웨이 엔드포인트, 가상 프라이빗 게이트웨이 | 유료 인터페이스 엔드포인트 없음 |
+| `vpn.tf` | 고객 게이트웨이, Site-to-Site VPN(정적 경로), 터널 정보 비밀 값 | `enable_vpn`(기본 true) |
+| `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, EC2 t3.medium(strongSwan, 시연 ERP, Keycloak) | `enable_demo_onprem`(기본 true) |
+| `eks.tf` | EKS 1.35 + 관리형 노드 그룹(AL2023, Spot t3.large·t3a.large 3대) | 시연 주간만 온디맨드 |
 | `eks_addons.tf` | ALB 컨트롤러, External Secrets, EBS CSI + gp3 StorageClass, Argo CD(`argocd`), Jenkins(`cicd`) | `install_k8s_addons = true`일 때 |
-| `schedule.tf` | 평일 근무시간 스케줄: 노드 ASG 예약 조정, RDS 시작·중지 | `enable_work_hours_schedule`(기본 true) |
+| `schedule.tf` | 평일 근무시간 스케줄: 노드 ASG 예약 조정, RDS·시연 EC2 시작·중지 | `enable_work_hours_schedule`(기본 true) |
 | `irsa.tf` | 파드별 IAM 역할: 에이전트(Bedrock Haiku 5.5만), 백엔드(SES·SQS·S3), 동기화(S3), EBS CSI, Jenkins 푸시(ECR) | 서비스 계정 `venfit:agent`, `cicd:jenkins-push` 등 |
-| `rds.tf` | PostgreSQL 16 (pgvector 사용) | 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
-| `s3.tf` | `documents`(견적서·메일 원문), `mirror`(중앙 묶음 임시) | 견적서는 버전 보관 |
-| `messaging.tf` | SQS(PR 등록 완료 이벤트 + DLQ), SES 도메인 | 로그인은 고객사 SSO, 시연은 Keycloak |
-| `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리, 로그 그룹, 예산 | `mirror` = 동기화 작업 |
+| `rds.tf` | PostgreSQL 16(pgvector), db.t4g.small, 단일 AZ | 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
+| `s3.tf` | `documents`(첨부 파일·메일 원문), `mirror`(중앙 묶음 임시) | 견적서는 버전 보관 |
+| `messaging.tf` | SQS(PR 등록 이벤트 + DLQ), SES(견적 메일) 도메인 | 로그인은 고객사 SSO, 시연은 Keycloak |
+| `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리, 로그 그룹(7일), 예산 | `mirror` = 동기화 작업 |
 | `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할 | IAM 권한 없으면 버킷만 |
 
+클러스터 안에서 도는 것(앱 매니페스트는 이 레포 밖): 웹·백엔드(React·Spring Boot), 에이전트(Python·LangGraph), ERP 어댑터(ERP와 통신하는 유일한 서비스), 웹 탐색, 동기화 작업(`mirror`), Jenkins, Argo CD.
 테이블은 여기서 만들지 않는다. 사내 DB 스키마는 BE 레포 마이그레이션이 만든다.
-앱 배포(Deployment, Service, Ingress)와 관측 도구(OTel Collector, Phoenix)도 앱 쪽 배포 설정에 둔다.
 
 ## 처음 시작하는 순서 (계정 권한 확인 뒤)
 
-1. 노트북에 부트캠프 IAM 사용자를 프로필 `bootcamp`로 등록한다.
+1. 노트북에 교육용 계정 IAM 사용자를 프로필 `bootcamp`로 등록한다.
 2. bootstrap (로컬 state):
    ```
    cd bootstrap
@@ -39,15 +41,20 @@
 3. GitHub 레포 설정 → Variables (역할이 만들어진 경우)
    - 레포 변수: `AWS_REGION`, `TF_STATE_BUCKET`, `AWS_PLAN_ROLE_ARN`, `BUDGET_EMAILS`
    - Environment `customer` 변수: `AWS_APPLY_ROLE_ARN`
-4. 본체 1차 (클러스터까지):
+4. Bedrock 콘솔에서 Claude Haiku 5.5 사용 신청(Model access)을 한다.
+5. 본체 1차 (네트워크, VPN, 시연 온프레미스, 클러스터, RDS, 스케줄):
    ```
    cp backend.hcl.example backend.hcl
    cp terraform.tfvars.example terraform.tfvars
    terraform init -backend-config=backend.hcl
    terraform apply
    ```
-5. 본체 2차: `terraform.tfvars`에 `install_k8s_addons = true` → `terraform apply`
-6. `terraform output kubeconfig_command`로 kubectl 연결.
+   IAM 역할을 만들 수 없는 계정이면 `enable_work_hours_schedule = false`(아래 "운영 시간" 참고).
+6. 본체 2차: `terraform.tfvars`에 `install_k8s_addons = true` → `terraform apply` (ALB 컨트롤러, External Secrets, EBS CSI, Argo CD, Jenkins)
+7. `terraform output kubeconfig_command`로 kubectl 연결.
+8. 비밀 값 넣기(콘솔이나 CLI): `venfit-customer-a/erp`, `central`, `web-search`
+9. VPN 터널 확인: VPC 콘솔 → Site-to-Site VPN 연결에서 터널 1이 UP인지 본다(근무시간에만, 시연 EC2가 켜져 있을 때).
+10. Billing 콘솔에서 비용 할당 태그 `Component`를 활성화한다(아래 "비용").
 
 ## 배포 흐름과 클러스터 도구
 
@@ -111,10 +118,30 @@
 
 PR마다 `terraform fmt`, `validate`, `tflint`가 돈다(AWS 접속 없음). plan·apply 작업은 변수가 비어 있으면 건너뛴다.
 
-## 비용 주의
+## 비용
 
-- 상시 비용이 큰 것: EKS 컨트롤 플레인(시간당 과금), NAT 게이트웨이, 노드 2대, RDS.
-- 시연이 없는 기간에는 `node_desired = 0`으로 노드를 내리거나, 평일 낮에만 켠다.
+- 기준: **사용 신청서 v4, 313.49 USD.** 운영 시간 규칙을 지켜야 이 금액에 맞는다.
+  - 평일 09:00~18:00에만: 노드, RDS, 시연 EC2 (`schedule.tf`가 자동으로 켜고 끈다)
+  - 12/21~1/22 동안 계속: EKS 컨트롤 플레인(1.35, 표준 지원 0.10 USD/시간), NAT, 내부 ALB, Site-to-Site VPN
+  - 공휴일(12/25, 1/1)은 사람이 끈다
+- 월 예산 경보: `budget_limit_usd`(기본 200 USD). 실제 80%, 예측 100%를 넘으면 `budget_emails`로 메일이 간다.
+- 로그 보관은 7일(`log_retention_days`).
+- **서비스별 실제 비용 재기:** 주요 자원에 `Component` 태그를 붙였다.
+
+  | 값 | 자원 |
+  |---|---|
+  | `eks` | EKS 클러스터, 관리형 애드온 |
+  | `nodes` | 노드 그룹, 노드 EC2·EBS |
+  | `nat` | NAT 게이트웨이와 그 EIP |
+  | `alb` | ALB 컨트롤러가 만드는 ALB·대상 그룹(`defaultTags`) |
+  | `vpn` | 가상 프라이빗 게이트웨이, 고객 게이트웨이, VPN 연결 |
+  | `rds` | RDS, DB 보안 그룹 |
+  | `demo-onprem` | 시연용 VPC, EIP, EC2와 그 디스크 |
+  | `storage` | S3, ECR, Secrets Manager, CloudWatch 로그, gp3 볼륨(Jenkins) |
+  | `messaging` | SQS, SES |
+
+  - 태그는 **Billing 콘솔 → 비용 할당 태그(Cost allocation tags)에서 `Component`를 직접 활성화해야** Cost Explorer에 나온다. 활성화한 뒤 반영까지 최대 24시간 걸리고, 활성화 이전 비용에는 붙지 않는다. 첫 apply 직후에 켠다.
+  - Bedrock 호출 비용은 태그가 아니라 Cost Explorer의 서비스(Amazon Bedrock)로 본다.
 - 끝나면 `db_deletion_protection = false` → `terraform destroy`.
 
 ## 지킬 것

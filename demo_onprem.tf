@@ -8,13 +8,13 @@ resource "aws_vpc" "demo_onprem" {
   cidr_block           = var.onprem_cidr
   enable_dns_support   = true
   enable_dns_hostnames = true
-  tags                 = { Name = "${local.name}-demo-onprem" }
+  tags                 = { Name = "${local.name}-demo-onprem", Component = "demo-onprem" }
 }
 
 resource "aws_internet_gateway" "demo_onprem" {
   count  = var.enable_demo_onprem ? 1 : 0
   vpc_id = aws_vpc.demo_onprem[0].id
-  tags   = { Name = "${local.name}-demo-onprem" }
+  tags   = { Name = "${local.name}-demo-onprem", Component = "demo-onprem" }
 }
 
 resource "aws_subnet" "demo_onprem" {
@@ -22,7 +22,7 @@ resource "aws_subnet" "demo_onprem" {
   vpc_id            = aws_vpc.demo_onprem[0].id
   cidr_block        = cidrsubnet(var.onprem_cidr, 8, 0)
   availability_zone = var.azs[0]
-  tags              = { Name = "${local.name}-demo-onprem-public" }
+  tags              = { Name = "${local.name}-demo-onprem-public", Component = "demo-onprem" }
 }
 
 resource "aws_route_table" "demo_onprem" {
@@ -34,7 +34,7 @@ resource "aws_route_table" "demo_onprem" {
     gateway_id = aws_internet_gateway.demo_onprem[0].id
   }
 
-  tags = { Name = "${local.name}-demo-onprem" }
+  tags = { Name = "${local.name}-demo-onprem", Component = "demo-onprem" }
 }
 
 resource "aws_route_table_association" "demo_onprem" {
@@ -48,7 +48,7 @@ resource "aws_route_table_association" "demo_onprem" {
 resource "aws_eip" "demo_onprem" {
   count  = var.enable_demo_onprem ? 1 : 0
   domain = "vpc"
-  tags   = { Name = "${local.name}-demo-onprem" }
+  tags   = { Name = "${local.name}-demo-onprem", Component = "demo-onprem" }
 }
 
 resource "random_password" "keycloak_admin" {
@@ -60,6 +60,7 @@ resource "random_password" "keycloak_admin" {
 # ---------- 보안 그룹 ----------
 resource "aws_security_group" "demo_onprem" {
   count       = var.enable_demo_onprem ? 1 : 0
+  tags        = { Component = "demo-onprem" }
   name        = "${local.name}-demo-onprem"
   description = "Demo on-prem: IPsec from VPN tunnels, ERP and Keycloak from customer VPC only"
   vpc_id      = aws_vpc.demo_onprem[0].id
@@ -162,6 +163,7 @@ resource "aws_instance" "demo_onprem" {
     volume_size = 30
     volume_type = "gp3"
     encrypted   = true
+    tags        = { Component = "demo-onprem" }
   }
 
   metadata_options {
@@ -186,7 +188,7 @@ resource "aws_instance" "demo_onprem" {
     ignore_changes = [ami]
   }
 
-  tags = { Name = "${local.name}-demo-onprem" }
+  tags = { Name = "${local.name}-demo-onprem", Component = "demo-onprem" }
 }
 
 resource "aws_eip_association" "demo_onprem" {

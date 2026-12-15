@@ -5,7 +5,7 @@ budget_emails = ["you@example.com"]
 # kubectl 접속 허용 IP (팀 IP로 좁힌다)
 # eks_public_endpoint_cidrs = ["1.2.3.4/32"]
 
-# 두 번째 apply에서 켠다
+# 두 번째 apply에서 켠다 (ALB 컨트롤러, External Secrets, EBS CSI, Argo CD, Jenkins)
 # install_k8s_addons = true
 
 # 시연 주간(1/19~1/22)에만 온디맨드. 바꾸면 노드 그룹이 교체된다
@@ -19,5 +19,12 @@ budget_emails = ["you@example.com"]
 # enable_demo_onprem  = false
 # demo_erp_image      = "<계정>.dkr.ecr.ap-northeast-2.amazonaws.com/venfit-customer-a/demo-erp:<태그>"
 
+# 에이전트가 부를 Bedrock 모델 (서울은 global 추론 프로필로 호출)
+# bedrock_model_ids = ["anthropic.claude-haiku-5-5"]
+
 # 메일 도메인
 # ses_domain = "venfit-a.example.com"
+
+# 비용
+# budget_limit_usd   = 200
+# log_retention_days = 7
