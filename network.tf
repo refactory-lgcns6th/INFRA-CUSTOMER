@@ -2,7 +2,7 @@
 # - 프라이빗 서브넷: EKS 노드, 내부 ALB
 # - 퍼블릭 서브넷: NAT 게이트웨이만
 # - DB 서브넷: RDS
-# - NAT 1개(단일 AZ, 비용) + S3 게이트웨이 엔드포인트(무료)
+# - NAT 1개(단일 AZ, 비용) + S3 게이트웨이 엔드포인트(무료). 고가용성 테스트 때만 가용 영역 c에도 NAT
 # - 유료 인터페이스 엔드포인트는 두지 않는다. Bedrock·SQS·SES 등은 NAT를 거친다.
 # - 온프레미스(ERP·SSO)는 가상 프라이빗 게이트웨이 + Site-to-Site VPN (vpn.tf)
 module "vpc" {
@@ -19,9 +19,10 @@ module "vpc" {
 
   create_database_subnet_group = true
 
+  # 평소 NAT 1개(가용 영역 a). 고가용성 테스트 때만 가용 영역마다 1개(enable_ha_test)
   enable_nat_gateway     = true
-  single_nat_gateway     = true
-  one_nat_gateway_per_az = false
+  single_nat_gateway     = !var.enable_ha_test
+  one_nat_gateway_per_az = var.enable_ha_test
 
   enable_dns_hostnames = true
   enable_dns_support   = true

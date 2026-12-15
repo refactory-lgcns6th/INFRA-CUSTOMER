@@ -195,6 +195,17 @@ EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
   - **이 값을 바꾸면 노드 그룹이 새로 만들어진다**(기존 노드를 지우고 교체). 근무시간 전에 바꾸고, 시연 주간이 끝나면 `SPOT`으로 되돌린다.
   - 노드 그룹 ASG가 a·c 두 AZ에 고르게 나눠 3대를 2대·1대로 띄운다. 어느 AZ가 2대가 될지는 정할 수 없다.
 
+### 고가용성 테스트 (아키텍처 v2.0의 점선 자원)
+
+가용 영역 c의 NAT와 RDS 대기는 평소에 없고, 고가용성 테스트 때만 켠다.
+
+1. 근무시간(RDS가 켜져 있을 때)에 `terraform.tfvars`에 `enable_ha_test = true` → apply
+   - 가용 영역 c에 NAT가 하나 더 생기고, 프라이빗 라우팅이 가용 영역마다 자기 NAT를 쓰게 바뀐다(바뀌는 동안 잠깐 바깥 통신이 끊길 수 있다)
+   - RDS가 Multi-AZ로 바뀐다(대기 인스턴스 생성, 수십 분)
+2. 테스트: RDS 장애 조치(`aws rds reboot-db-instance --force-failover`는 사람이 실행), 노드 한 가용 영역 비우기 등
+3. 끝나면 `enable_ha_test = false` → apply. NAT와 대기가 지워진다
+- 켜 둔 동안 비용: NAT 1개 추가(시간당 요금 + 처리 GB당 요금), RDS 요금 약 두 배. 테스트하는 날에만 켠다.
+
 ### 스케줄러 IAM 역할을 만들 수 없을 때
 
 교육용 계정에서 IAM 역할 생성 권한이 없을 수 있다(12/20 확인 예정). 그때는 `enable_work_hours_schedule = false`로 두고 아래 중 하나로 대신한다.

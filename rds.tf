@@ -36,7 +36,10 @@ resource "aws_db_instance" "this" {
   db_subnet_group_name   = module.vpc.database_subnet_group_name
   vpc_security_group_ids = [aws_security_group.db.id]
   publicly_accessible    = false
-  multi_az               = false
+  # 평소 단일 AZ. 고가용성 테스트 때만 다른 가용 영역에 대기(enable_ha_test)
+  multi_az = var.enable_ha_test
+  # Multi-AZ 전환을 다음 유지 관리 시간까지 미루지 않는다. RDS가 켜져 있을 때(근무시간) apply 한다
+  apply_immediately = true
 
   backup_retention_period = 7
   deletion_protection     = var.db_deletion_protection
