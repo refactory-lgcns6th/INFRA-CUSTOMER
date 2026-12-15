@@ -35,11 +35,3 @@ output "pr_events_queue_url" {
 output "documents_bucket" {
   value = aws_s3_bucket.this["documents"].bucket
 }
-
-output "cognito_user_pool_id" {
-  value = aws_cognito_user_pool.this.id
-}
-
-output "cognito_web_client_id" {
-  value = aws_cognito_user_pool_client.web.id
-}

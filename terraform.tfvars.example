@@ -12,7 +12,5 @@ budget_emails = ["you@example.com"]
 # node_capacity_type = "SPOT"
 # node_desired       = 1
 
-# 선택 구성
-# enable_redis         = true
-# enable_elasticsearch = true
-# ses_domain           = "venfit-a.example.com"
+# 메일 도메인
+# ses_domain = "venfit-a.example.com"
