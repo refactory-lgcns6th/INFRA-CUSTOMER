@@ -74,6 +74,17 @@ output "demo_onprem_private_ip" {
   value       = one(aws_instance.demo_onprem[*].private_ip)
 }
 
+output "demo_onprem_endpoints" {
+  description = "벤핏(ERP 어댑터)이 VPN 너머로 부를 시연 온프레미스 주소. 도담과 VDF는 ERP 연동 설정만 바꿔 차례로 쓴다"
+  value = var.enable_demo_onprem ? {
+    dodam_erp = "http://${aws_instance.demo_onprem[0].private_ip}:${var.demo_erp_ports["dodam"]}"
+    vdf_erp   = "http://${aws_instance.demo_onprem[0].private_ip}:${var.demo_erp_ports["vdf"]}"
+    keycloak  = "http://${aws_instance.demo_onprem[0].private_ip}:${var.keycloak_port}"
+    mail_smtp = "${aws_instance.demo_onprem[0].private_ip}:${local.demo_mail_ports.smtp}"
+    mail_api  = "http://${aws_instance.demo_onprem[0].private_ip}:${local.demo_mail_ports.api}"
+  } : null
+}
+
 output "demo_onprem_secret_name" {
   description = "시연 Keycloak 관리자 비밀번호·ERP API 키가 든 비밀 값 이름 (값은 출력하지 않는다)"
   value       = one(aws_secretsmanager_secret.demo_onprem[*].name)

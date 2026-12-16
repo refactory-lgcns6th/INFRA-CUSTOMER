@@ -1,14 +1,29 @@
-# 시연용 온프레미스 (enable_demo_onprem = true 일 때만), 클라우드 아키텍처 v2.0
+# 시연용 온프레미스 (enable_demo_onprem = true 일 때만), 클라우드 아키텍처 v2.2
 # 같은 계정에 VPC를 따로 만들고, EC2 1대가 고객사 전산실 역할을 한다.
 #   - strongSwan: 회사 VPN 장비 (EIP = 회사의 고정 공인 IP)
-#   - 시연용 ERP: test-repo/mock_companies (docker compose)
+#   - 가상 고객사 도담·VDF의 ERP 2종 (docker compose). 벤핏 하나가 ERP 연동 설정만 바꿔 차례로 시험한다
 #   - Keycloak: 회사 SSO
+#   - 메일 서버(Mailpit): 회사 메일. 견적 메일은 ERP 어댑터가 VPN 너머 이 서버로 보낸다
 #
-#   EKS(ERP 어댑터) -> 가상 프라이빗 게이트웨이 -> Site-to-Site VPN -> 시연 EC2(ERP API, Keycloak)
+#   EKS(ERP 어댑터) -> 가상 프라이빗 게이트웨이 -> Site-to-Site VPN -> 시연 EC2(ERP API, Keycloak, 메일)
 #   팀원 노트북 -> SSM 포트 포워딩 -> 시연 EC2 -> VPN -> 내부 ALB / Keycloak
 #
 # 고객사 VPC와는 VPN으로만 연결한다. VPC 피어링은 쓰지 않는다. SSH는 열지 않는다(SSM으로 접속).
 # EC2에서 strongSwan을 내리면 ERP 호출이 바로 막힌다("고객사가 VPN을 끊으면 차단" 장면).
+
+locals {
+  demo_mail_ports = { smtp = 1025, api = 8025 } # Mailpit 기본 포트(SMTP, 웹 화면·API)
+
+  # 이미지가 정해진 회사와, test-repo에서 빌드할 회사
+  demo_erp_image_companies = { for k, img in var.demo_erp_images : k => { image = img, port = var.demo_erp_ports[k] } if img != "" }
+  demo_erp_build_companies = sort([for k, img in var.demo_erp_images : k if img == ""])
+
+  # 벤핏 VPC에서만 여는 포트
+  demo_service_ports = merge(
+    { for k in keys(var.demo_erp_images) : "${k} ERP API" => var.demo_erp_ports[k] },
+    { "Keycloak" = var.keycloak_port, "Mail SMTP" = local.demo_mail_ports.smtp, "Mail API" = local.demo_mail_ports.api },
+  )
+}
 
 resource "aws_vpc" "demo_onprem" {
   count                = var.enable_demo_onprem ? 1 : 0
@@ -85,7 +100,7 @@ resource "aws_security_group" "demo_onprem" {
   count       = var.enable_demo_onprem ? 1 : 0
   tags        = { Component = "demo-onprem" }
   name        = "${local.name}-demo-onprem"
-  description = "Demo on-prem: IPsec from VPN tunnels, ERP API and Keycloak from customer VPC only"
+  description = "Demo on-prem: IPsec from VPN tunnels, ERP API, Keycloak, mail from customer VPC only"
   vpc_id      = aws_vpc.demo_onprem[0].id
 
   dynamic "ingress" {
@@ -106,11 +121,11 @@ resource "aws_security_group" "demo_onprem" {
     }
   }
 
-  # ERP API와 Keycloak은 벤핏 VPC 대역(VPN을 거친 요청)에서만 받는다
+  # ERP API, Keycloak, 메일 서버는 벤핏 VPC 대역(VPN을 거친 요청)에서만 받는다
   dynamic "ingress" {
-    for_each = toset(concat(var.demo_erp_api_ports, [var.keycloak_port]))
+    for_each = local.demo_service_ports
     content {
-      description = ingress.value == var.keycloak_port ? "Keycloak from customer VPC" : "Demo ERP API from customer VPC"
+      description = "${ingress.key} from customer VPC"
       protocol    = "tcp"
       from_port   = ingress.value
       to_port     = ingress.value
@@ -184,13 +199,13 @@ data "aws_ssm_parameter" "ubuntu_2404" {
 resource "aws_instance" "demo_onprem" {
   count                  = var.enable_demo_onprem ? 1 : 0
   ami                    = data.aws_ssm_parameter.ubuntu_2404[0].value
-  instance_type          = var.demo_onprem_instance_type
+  instance_type          = var.demo_instance_type
   subnet_id              = aws_subnet.demo_onprem[0].id
   vpc_security_group_ids = [aws_security_group.demo_onprem[0].id]
   iam_instance_profile   = aws_iam_instance_profile.demo_onprem[0].name
 
   root_block_device {
-    volume_size = 30
+    volume_size = 40
     volume_type = "gp3"
     encrypted   = true
     tags        = { Component = "demo-onprem" }
@@ -201,18 +216,23 @@ resource "aws_instance" "demo_onprem" {
   }
 
   user_data = templatefile("${path.module}/templates/demo_onprem_user_data.sh.tftpl", {
-    region          = var.region
-    vpn_secret_id   = var.enable_vpn ? aws_secretsmanager_secret.vpn[0].arn : ""
-    demo_secret_id  = aws_secretsmanager_secret.demo_onprem[0].arn
-    erp_repo_url    = var.demo_erp_repo_url
-    erp_git_ref     = var.demo_erp_git_ref
-    erp_seed        = var.demo_erp_seed_data ? "1" : "0"
-    keycloak_image  = var.keycloak_image
-    keycloak_port   = var.keycloak_port
-    aws_cidr        = var.vpc_cidr
-    mss_clamp_bytes = 1300
+    region              = var.region
+    vpn_secret_id       = var.enable_vpn ? aws_secretsmanager_secret.vpn[0].arn : ""
+    demo_secret_id      = aws_secretsmanager_secret.demo_onprem[0].arn
+    erp_repo_url        = var.demo_erp_repo_url
+    erp_git_ref         = var.demo_erp_git_ref
+    erp_seed            = var.demo_erp_seed_data ? "1" : "0"
+    erp_build_companies = local.demo_erp_build_companies
+    erp_image_companies = local.demo_erp_image_companies
+    keycloak_image      = var.keycloak_image
+    keycloak_port       = var.keycloak_port
+    mail_server_image   = var.mail_server_image
+    mail_smtp_port      = local.demo_mail_ports.smtp
+    mail_api_port       = local.demo_mail_ports.api
+    aws_cidr            = var.vpc_cidr
+    mss_clamp_bytes     = 1300
   })
-  # ERP 버전(demo_erp_git_ref)이나 Keycloak 이미지를 바꾸면 인스턴스를 새로 만든다
+  # ERP 버전·이미지, Keycloak·메일 서버 이미지를 바꾸면 인스턴스를 새로 만든다
   user_data_replace_on_change = true
 
   # 시작할 때 비밀 값을 읽으므로 값과 권한이 먼저 있어야 한다
