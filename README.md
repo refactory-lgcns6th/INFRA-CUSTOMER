@@ -98,7 +98,7 @@
 ## 배포 흐름과 클러스터 도구
 
 - 앱: GitHub → Jenkins(EKS `cicd`) → ECR → Argo CD(EKS `argocd`, GitOps) → EKS
-- Argo CD가 지켜보는 배포 레포는 [venfit-deploy](https://github.com/refactory-lgcns6th/venfit-deploy)(비공개)다. 앱 배포 설정, 네임스페이스, 서비스 계정(IRSA 역할 주석), `SecretStore`를 거기에 둔다. Jenkins는 빌드 뒤 그 레포의 이미지 태그를 바꾼다.
+- Argo CD가 지켜보는 배포 레포는 [venfit-deploy](https://github.com/refactory-lgcns6th/venfit-deploy)(공개)다. 앱 배포 설정, 네임스페이스, 서비스 계정(IRSA 역할 주석), `SecretStore`를 거기에 둔다. Jenkins는 빌드 뒤 그 레포의 이미지 태그를 바꾼다.
 - Jenkins 컨트롤러는 executor 0으로 두고, 빌드는 kubernetes 플러그인이 필요할 때 에이전트 파드로 띄운다. 에이전트 서비스 계정 `cicd:jenkins-push`는 벤핏 앱 ECR 저장소에만 푸시할 수 있다. 컨트롤러 데이터는 gp3 10Gi 볼륨.
 - Argo CD·Jenkins 화면은 ClusterIP라 밖에서 바로 열 수 없다. `kubectl port-forward`로 연다.
   ```
@@ -283,7 +283,8 @@ EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
 
 - Environment `customer`: main 브랜치에서만 배포 가능. apply 역할은 이 Environment에서만 쓸 수 있다(OIDC 조건).
 - apply는 main 병합 후 Actions → terraform → **Run workflow**를 직접 눌렀을 때만 돈다.
-- 비공개 레포라 지금 org 요금제(무료)에서는 브랜치 보호와 Environment 승인자 지정이 적용되지 않는다. 레포를 public으로 바꾸거나 Team 요금제가 되면 켠다.
+- 이 레포는 공개 레포라 무료 요금제에서도 main 보호(필수 검사 등)와 Environment 승인자 지정을 걸 수 있다. 아직 걸지 않았다(2026-12-16 기준).
+- 배포 레포 venfit-deploy는 공개로 바꾸고 main에 자동 검사(`check`)를 필수로 걸었다.
 
 ## 계정 연결 전에도 되는 것
 
