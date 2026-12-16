@@ -39,7 +39,7 @@ variable "enable_vpn" {
 }
 
 variable "enable_demo_onprem" {
-  description = "같은 계정에 시연용 온프레미스 VPC와 EC2(strongSwan, 시연 ERP, Keycloak)를 만든다"
+  description = "같은 계정에 시연용 온프레미스 VPC와 EC2(strongSwan, ERP 2종, Keycloak, 메일 서버)를 만든다"
   type        = bool
   default     = true
 }
@@ -56,10 +56,27 @@ variable "customer_gateway_ip" {
   default     = ""
 }
 
-variable "demo_onprem_instance_type" {
-  description = "시연 EC2 크기. VPN 장비 + 시연 ERP(Kafka 2개 포함) + Keycloak을 함께 돌린다 (아키텍처 v2.0: t3.medium)"
+variable "demo_instance_type" {
+  description = "시연 EC2 크기. VPN 장비 + ERP 2종(도담·VDF) + Keycloak + 메일 서버를 함께 돌린다 (아키텍처 v2.2: t3.large)"
   type        = string
-  default     = "t3.medium"
+  default     = "t3.large"
+}
+
+variable "demo_erp_images" {
+  description = "가상 고객사 ERP 이미지(키: dodam, vdf). 비우면 test-repo/mock_companies에서 그 회사 서비스를 빌드한다. 이미지는 demo_erp_ports의 포트로 API를 연다고 본다"
+  type        = map(string)
+  default     = { dodam = "", vdf = "" }
+
+  validation {
+    condition     = length(setsubtract(keys(var.demo_erp_images), ["dodam", "vdf"])) == 0
+    error_message = "demo_erp_images 키는 dodam, vdf만 쓴다."
+  }
+}
+
+variable "demo_erp_ports" {
+  description = "벤핏 VPC에서 열 ERP API 포트 (test-repo 기준: 도담 8201 /erp, VDF 8101 /api). 직원용 화면(8200, 8100)은 열지 않고 SSM 포트 포워딩으로 본다"
+  type        = map(number)
+  default     = { dodam = 8201, vdf = 8101 }
 }
 
 variable "demo_erp_repo_url" {
@@ -80,16 +97,16 @@ variable "demo_erp_seed_data" {
   default     = true
 }
 
-variable "demo_erp_api_ports" {
-  description = "벤핏 VPC에서 열 시연 ERP의 벤핏용 API 포트 (VDF 8101 /api, 도담 8201 /erp). 직원용 화면(8100, 8200)은 열지 않고 SSM 포트 포워딩으로 본다"
-  type        = list(number)
-  default     = [8101, 8201]
-}
-
 variable "keycloak_image" {
   description = "시연용 Keycloak 이미지 (quay.io에서 확인한 태그)"
   type        = string
   default     = "quay.io/keycloak/keycloak:26.8.2"
+}
+
+variable "mail_server_image" {
+  description = "시연 메일 서버(회사 메일 역할) 이미지. Mailpit: SMTP와 조회 API(웹 화면과 같은 포트)"
+  type        = string
+  default     = "axllent/mailpit:v1.35.1"
 }
 
 variable "keycloak_port" {

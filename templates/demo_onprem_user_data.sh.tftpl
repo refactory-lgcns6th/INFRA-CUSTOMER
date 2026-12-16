@@ -1,9 +1,9 @@
 #!/bin/bash
-# 시연용 온프레미스 EC2 첫 부팅 설정 (클라우드 아키텍처 v2.0: VPN 장비 + 시연 ERP + Keycloak)
+# 시연용 온프레미스 EC2 첫 부팅 설정 (클라우드 아키텍처 v2.2: VPN 장비 + ERP 2종 + Keycloak + 메일 서버)
 #   1) Secrets Manager(<name>/vpn)에서 터널 주소·사전 공유 키를 읽어 strongSwan 설정
-#   2) 시연 ERP(test-repo/mock_companies)를 정해진 커밋으로 받아 docker compose로 실행
-#   3) Keycloak(회사 SSO 역할) 실행
-#   4) venfit-demo.service: 밤에 꺼졌다 켜져도(근무시간 스케줄) ERP·Keycloak과 MSS 규칙을 다시 올린다
+#   2) 가상 고객사 도담·VDF의 ERP: 이미지가 정해진 회사는 그 이미지로, 아니면 test-repo/mock_companies를 받아 빌드
+#   3) Keycloak(회사 SSO 역할), 메일 서버(회사 메일 역할) 실행
+#   4) venfit-demo.service: 밤에 꺼졌다 켜져도(근무시간 스케줄) 모두 다시 올린다
 # 비밀 값은 이 스크립트에 들어 있지 않다. 부팅할 때 Secrets Manager에서 읽는다.
 set -euo pipefail
 exec > /var/log/venfit-demo-onprem.log 2>&1
@@ -13,7 +13,7 @@ apt-get update -y
 apt-get install -y strongswan strongswan-starter iptables jq git docker.io docker-compose-v2 docker-buildx
 snap install aws-cli --classic
 
-# ERP(Kafka 2개 포함)와 Keycloak이 메모리 4GB를 거의 다 쓰므로 스왑 2GB를 둔다
+# ERP 2종(Kafka 포함), Keycloak, 메일 서버가 메모리를 많이 쓰므로 스왑 2GB를 둔다
 if [ ! -f /swapfile ]; then
   fallocate -l 2G /swapfile
   chmod 600 /swapfile
@@ -78,7 +78,9 @@ DEMO=$(/snap/bin/aws secretsmanager get-secret-value --region ${region} \
 umask 077
 mkdir -p /opt/venfit-demo
 
-# ---------- 시연 ERP: test-repo/mock_companies ----------
+# ---------- 시연 ERP 2종 ----------
+# (1) 이미지가 비어 있는 회사: test-repo/mock_companies에서 그 회사 서비스만 빌드해 띄운다
+%{ if length(erp_build_companies) > 0 ~}
 if [ ! -d /opt/venfit-demo/erp/.git ]; then
   git clone "${erp_repo_url}" /opt/venfit-demo/erp
 fi
@@ -91,15 +93,36 @@ VDF_API_KEY=$(echo "$DEMO" | jq -r .vdf_api_key)
 DODAM_API_TOKEN=$(echo "$DEMO" | jq -r .dodam_api_token)
 MOCK_ERP_DEMO=${erp_seed}
 EOF
+%{ endif ~}
 
-# ---------- Keycloak (회사 SSO 역할) ----------
-mkdir -p /opt/venfit-demo/keycloak
-cat > /opt/venfit-demo/keycloak/keycloak.env <<EOF
+# (2) 이미지가 정해진 회사: 그 이미지 하나를 API 포트로 띄운다
+%{ if length(erp_image_companies) > 0 ~}
+mkdir -p /opt/venfit-demo/erp-images
+cat > /opt/venfit-demo/erp-images/erp.env <<EOF
+VDF_API_KEY=$(echo "$DEMO" | jq -r .vdf_api_key)
+DODAM_API_TOKEN=$(echo "$DEMO" | jq -r .dodam_api_token)
+EOF
+cat > /opt/venfit-demo/erp-images/compose.yaml <<'EOF'
+services:
+%{ for name, c in erp_image_companies ~}
+  ${name}-erp:
+    image: ${c.image}
+    restart: unless-stopped
+    env_file: erp.env
+    ports:
+      - "${c.port}:${c.port}"
+%{ endfor ~}
+EOF
+%{ endif ~}
+
+# ---------- Keycloak(회사 SSO), 메일 서버(회사 메일) ----------
+mkdir -p /opt/venfit-demo/services
+cat > /opt/venfit-demo/services/keycloak.env <<EOF
 KC_BOOTSTRAP_ADMIN_USERNAME=admin
 KC_BOOTSTRAP_ADMIN_PASSWORD=$(echo "$DEMO" | jq -r .keycloak_admin_password)
 EOF
 
-cat > /opt/venfit-demo/keycloak/compose.yaml <<'EOF'
+cat > /opt/venfit-demo/services/compose.yaml <<'EOF'
 services:
   keycloak:
     image: ${keycloak_image}
@@ -108,6 +131,15 @@ services:
     env_file: keycloak.env
     ports:
       - "${keycloak_port}:${keycloak_port}"
+  mail:
+    image: ${mail_server_image}
+    restart: unless-stopped
+    environment:
+      MP_SMTP_BIND_ADDR: "0.0.0.0:${mail_smtp_port}"
+      MP_UI_BIND_ADDR: "0.0.0.0:${mail_api_port}"
+    ports:
+      - "${mail_smtp_port}:${mail_smtp_port}"
+      - "${mail_api_port}:${mail_api_port}"
 EOF
 
 # ---------- 부팅마다 올리는 서비스 ----------
@@ -120,14 +152,20 @@ for CHAIN in FORWARD OUTPUT; do
   RULE="-d ${aws_cidr} -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss ${mss_clamp_bytes}"
   iptables -t mangle -C $CHAIN $RULE 2>/dev/null || iptables -t mangle -A $CHAIN $RULE
 done
-docker compose -f /opt/venfit-demo/erp/mock_companies/docker-compose.yml up -d
-docker compose -f /opt/venfit-demo/keycloak/compose.yaml up -d
+%{ if length(erp_build_companies) > 0 ~}
+docker compose -f /opt/venfit-demo/erp/mock_companies/docker-compose.yml up -d%{ for c in erp_build_companies } ${c}-gateway ${c}-web%{ endfor }
+
+%{ endif ~}
+%{ if length(erp_image_companies) > 0 ~}
+docker compose -f /opt/venfit-demo/erp-images/compose.yaml up -d
+%{ endif ~}
+docker compose -f /opt/venfit-demo/services/compose.yaml up -d
 EOF
 chmod 755 /usr/local/sbin/venfit-demo-up
 
 cat > /etc/systemd/system/venfit-demo.service <<'EOF'
 [Unit]
-Description=Venfit demo on-prem: ERP, Keycloak, MSS clamp
+Description=Venfit demo on-prem: ERP, Keycloak, mail server, MSS clamp
 After=docker.service network-online.target
 Wants=network-online.target
 Requires=docker.service
@@ -143,7 +181,10 @@ WantedBy=multi-user.target
 EOF
 
 systemctl enable --now docker
-# 첫 부팅에만 이미지를 빌드한다(몇 분 걸린다). 이후 부팅은 venfit-demo.service가 올린다
-docker compose -f /opt/venfit-demo/erp/mock_companies/docker-compose.yml build
+%{ if length(erp_build_companies) > 0 ~}
+# 첫 부팅에만 그 회사 서비스 이미지를 빌드한다(몇 분 걸린다). 이후 부팅은 venfit-demo.service가 올린다
+ERP_COMPOSE=/opt/venfit-demo/erp/mock_companies/docker-compose.yml
+docker compose -f $ERP_COMPOSE build $(docker compose -f $ERP_COMPOSE config --services | grep -E '^(${join("|", erp_build_companies)})-')
+%{ endif ~}
 systemctl daemon-reload
 systemctl enable --now venfit-demo.service

@@ -14,7 +14,7 @@
 | `network.tf` | VPC: 퍼블릭(NAT 1개만), 프라이빗(EKS 노드·내부 ALB), DB 서브넷. S3 게이트웨이 엔드포인트, 가상 프라이빗 게이트웨이, VPC 흐름 로그 | 유료 인터페이스 엔드포인트 없음 |
 | `security.tf` | CloudTrail(S3 + CloudWatch Logs), GuardDuty, AWS Backup(RDS, 보관소 잠금) | 항목별 `enable_*`(기본 true) |
 | `vpn.tf` | 고객 게이트웨이, Site-to-Site VPN(정적 경로), 터널 정보 비밀 값 | `enable_vpn`(기본 true) |
-| `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, EC2 t3.medium(strongSwan + 시연 ERP + Keycloak), 시연용 비밀 값. 팀원은 SSM 포트 포워딩으로 접속 | `enable_demo_onprem`(기본 true) |
+| `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, EC2 t3.large(strongSwan + ERP 2종 + Keycloak + 메일 서버), 시연용 비밀 값. 팀원은 SSM 포트 포워딩으로 접속 | `enable_demo_onprem`(기본 true) |
 | `eks.tf` | EKS 1.35(VPC CNI 네트워크 정책 켬) + 관리형 노드 그룹(AL2023, Spot t3.large·t3a.large 3대) | 시연 주간만 온디맨드 |
 | `eks_addons.tf` | ALB 컨트롤러, External Secrets, EBS CSI + gp3 StorageClass, Argo CD(`argocd`), Jenkins(`cicd`) | `install_k8s_addons = true`일 때 |
 | `schedule.tf` | 평일 근무시간 스케줄: 노드 ASG 예약 조정, RDS·시연 EC2 시작·중지 | `enable_work_hours_schedule`(기본 true) |
@@ -142,31 +142,36 @@
 - 실제 고객사: `customer_gateway_ip`에 고객사 VPN 장비 공인 IP를 넣고 `enable_demo_onprem = false`.
 - **VPN 사전 공유 키는 AWS가 만들고 Secrets Manager `venfit-customer-a/vpn`에 넣는다. 이 키는 Terraform state에도 평문으로 남는다.** state 버킷 접근 권한을 좁게 유지한다.
 
-### 시연: 시연용 VPC의 EC2가 고객사 전산실 (아키텍처 v2.0)
+### 시연: 시연용 VPC의 EC2가 고객사 전산실 (아키텍처 v2.2)
 
-같은 계정에 만든 시연용 VPC(`onprem_cidr`, 기본 10.40.0.0/16)가 온프레미스 역할을 한다. EC2 1대(`demo_onprem_instance_type`, 기본 t3.medium, Ubuntu 24.04)에 세 가지를 올린다.
+같은 계정에 만든 시연용 VPC(`onprem_cidr`, 기본 10.40.0.0/16)가 온프레미스 역할을 한다. EC2 1대(`demo_instance_type`, 기본 t3.large, Ubuntu 24.04, 디스크 gp3 40GB)에 네 가지를 docker compose로 올린다.
 
 - strongSwan: 회사 VPN 장비. EIP가 회사 VPN 장비의 고정 공인 IP 역할을 한다.
-- 시연 ERP: [test-repo](https://github.com/refactory-lgcns6th/test-repo) `mock_companies`(VDF디스플레이, 도담푸드). `demo_erp_git_ref` 커밋을 받아 docker compose로 띄운다(`demo_erp_seed_data = true`면 시연 데이터 포함).
+- 가상 고객사 ERP 2종: 도담(`dodam`), VDF(`vdf`). **벤핏 하나가 ERP 연동 설정만 바꿔 도담과 VDF를 차례로 시험한다**(벤핏을 두 번 설치하지 않는다).
+  - `demo_erp_images`에 이미지를 넣은 회사는 그 이미지를 `demo_erp_ports` 포트로 띄운다.
+  - 비워 둔 회사는 [test-repo](https://github.com/refactory-lgcns6th/test-repo) `mock_companies`(`demo_erp_git_ref` 커밋)에서 그 회사 서비스만 빌드해 띄운다(`demo_erp_seed_data = true`면 시연 데이터 포함).
 - Keycloak: 회사 SSO (`keycloak_image`, 기본 26.8.2, `start-dev`).
+- 메일 서버: 회사 메일 (`mail_server_image`, 기본 Mailpit v1.35.1). SMTP 1025, 조회 API·웹 화면 8025. 견적 메일은 ERP 어댑터가 VPN 너머 이 서버로 보낸다(SES 없음).
 
 ```
-EKS(ERP 어댑터) → 가상 프라이빗 게이트웨이 → Site-to-Site VPN → 시연 EC2 (ERP API 8101·8201, Keycloak 8080)
+EKS(ERP 어댑터) → 가상 프라이빗 게이트웨이 → Site-to-Site VPN → 시연 EC2 (도담 ERP 8201, VDF ERP 8101, Keycloak 8080, 메일 1025·8025)
 팀원 노트북 → SSM 포트 포워딩 → 시연 EC2 → VPN → 내부 ALB · Keycloak
 ```
 
-- 첫 부팅 때 Secrets Manager에서 터널 정보(`venfit-customer-a/vpn`)와 시연용 값(`venfit-customer-a/demo-onprem`)을 읽어 설정한다. ERP 이미지 빌드까지 10분쯤 걸린다. 설치 로그: `/var/log/venfit-demo-onprem.log`
-- `venfit-demo-onprem` 비밀 값: Keycloak 관리자 비밀번호(`keycloak_admin_password`), ERP API 키(`vdf_api_key`, `dodam_api_token`). Terraform이 만들고 출력하지 않는다(state에는 남는다).
-- 밤에 꺼졌다 켜지면 `venfit-demo.service`가 ERP·Keycloak과 MSS 규칙을 다시 올린다.
-- 보안 그룹: 터널 주소 2개의 IPsec(UDP 500·4500, ESP), 벤핏 VPC 대역(`vpc_cidr`)에서 오는 ERP API(`demo_erp_api_ports`, 8101·8201)와 Keycloak(8080)만 받는다. SSH 없음. 직원용 ERP 화면(8100·8200)은 열지 않고 SSM 포트 포워딩으로 본다.
-- EC2에서 strongSwan을 내리면(`sudo systemctl stop strongswan-starter`) ERP 호출이 바로 막힌다. "고객사가 VPN을 끊으면 차단" 장면에 쓴다.
-- `demo_erp_git_ref`나 `keycloak_image`를 바꾸면 시연 EC2가 새로 만들어진다(ERP·Keycloak 데이터도 처음부터). EIP는 그대로라 VPN 설정은 바뀌지 않는다.
+- 첫 부팅 때 Secrets Manager에서 터널 정보(`venfit-customer-a/vpn`)와 시연용 값(`venfit-customer-a/demo-onprem`)을 읽어 설정한다. ERP를 빌드하면 10분쯤 걸린다. 설치 로그: `/var/log/venfit-demo-onprem.log`
+- `venfit-demo-onprem` 비밀 값: Keycloak 관리자 비밀번호(`keycloak_admin_password`), ERP API 키(`vdf_api_key`, `dodam_api_token`). Terraform이 만들고 출력하지 않는다(state에는 남는다). 이미지 방식 ERP에도 같은 이름의 환경 변수(`VDF_API_KEY`, `DODAM_API_TOKEN`)로 넘긴다.
+- 밤에 꺼졌다 켜지면 `venfit-demo.service`가 모두 다시 올린다. 메일 서버는 영구 저장을 두지 않아 껐다 켜면 받은 메일이 비워진다.
+- 보안 그룹: 터널 주소 2개의 IPsec(UDP 500·4500, ESP), 벤핏 VPC 대역(`vpc_cidr`)에서 오는 도담·VDF ERP API, Keycloak, 메일(SMTP·API)만 받는다. SSH 없음. 직원용 ERP 화면(8200·8100)은 열지 않고 SSM 포트 포워딩으로 본다.
+- 인스턴스 역할: `AmazonSSMManagedInstanceCore`(SSM 포트 포워딩), 비밀 값 `vpn`·`demo-onprem` 읽기만.
+- EC2에서 strongSwan을 내리면(`sudo systemctl stop strongswan-starter`) ERP·메일 호출이 바로 막힌다. "고객사가 VPN을 끊으면 차단" 장면에 쓴다.
+- ERP 버전·이미지, Keycloak·메일 서버 이미지를 바꾸면 시연 EC2가 새로 만들어진다(데이터도 처음부터). EIP는 그대로라 VPN 설정은 바뀌지 않는다.
 
 #### 벤핏(BE) 연결 값
 
-`terraform output demo_onprem_private_ip`의 IP를 쓴다(중지했다 켜도 바뀌지 않는다).
+`terraform output demo_onprem_endpoints`에 주소가 모두 나온다(사설 IP라 중지했다 켜도 바뀌지 않는다).
 
-- 비밀 값 `venfit-customer-a/erp`: VDF `http://<IP>:8101/api`, 도담 `http://<IP>:8201/erp`, API 키는 `venfit-customer-a/demo-onprem`의 `vdf_api_key`·`dodam_api_token`을 옮겨 적는다.
+- ERP 연동 설정(비밀 값 `venfit-customer-a/erp`): 도담 `http://<IP>:8201/erp` 또는 VDF `http://<IP>:8101/api` 중 시험할 쪽. API 키는 `venfit-customer-a/demo-onprem`의 `dodam_api_token`·`vdf_api_key`를 옮겨 적는다.
+- 메일(SMTP): `<IP>:1025`. 받은 메일은 `http://<IP>:8025`(조회 API·웹 화면)에서 본다.
 - Keycloak: `http://<IP>:8080`
 
 #### 팀원 접속: SSM 포트 포워딩
@@ -182,8 +187,11 @@ aws ssm start-session --target $ID --document-name AWS-StartPortForwardingSessio
 # Keycloak 관리 화면 (시연 EC2 자신의 8080)
 aws ssm start-session --target $ID --document-name AWS-StartPortForwardingSession --parameters "portNumber=8080,localPortNumber=8080"
 
-# 시연 ERP 직원용 화면: VDF 8100, 도담 8200
-aws ssm start-session --target $ID --document-name AWS-StartPortForwardingSession --parameters "portNumber=8100,localPortNumber=8100"
+# 시연 ERP 직원용 화면: 도담 8200, VDF 8100
+aws ssm start-session --target $ID --document-name AWS-StartPortForwardingSession --parameters "portNumber=8200,localPortNumber=8200"
+
+# 시연 메일함(받은 견적 메일): 8025
+aws ssm start-session --target $ID --document-name AWS-StartPortForwardingSession --parameters "portNumber=8025,localPortNumber=8025"
 ```
 
 브라우저에서 `http://localhost:<localPortNumber>`로 연다. 명령 창을 닫으면 연결이 끊긴다.
