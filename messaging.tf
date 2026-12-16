@@ -3,6 +3,7 @@ resource "aws_sqs_queue" "pr_events_dlq" {
   tags                      = { Component = "messaging" }
   name                      = "${local.name}-pr-events-dlq"
   message_retention_seconds = 1209600
+  sqs_managed_sse_enabled   = true
 }
 
 resource "aws_sqs_queue" "pr_events" {
