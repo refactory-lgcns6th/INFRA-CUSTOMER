@@ -98,6 +98,7 @@
 ## 배포 흐름과 클러스터 도구
 
 - 앱: GitHub → Jenkins(EKS `cicd`) → ECR → Argo CD(EKS `argocd`, GitOps) → EKS
+- Argo CD가 지켜보는 배포 레포는 [venfit-deploy](https://github.com/refactory-lgcns6th/venfit-deploy)(비공개)다. 앱 배포 설정, 네임스페이스, 서비스 계정(IRSA 역할 주석), `SecretStore`를 거기에 둔다. Jenkins는 빌드 뒤 그 레포의 이미지 태그를 바꾼다.
 - Jenkins 컨트롤러는 executor 0으로 두고, 빌드는 kubernetes 플러그인이 필요할 때 에이전트 파드로 띄운다. 에이전트 서비스 계정 `cicd:jenkins-push`는 벤핏 앱 ECR 저장소에만 푸시할 수 있다. 컨트롤러 데이터는 gp3 10Gi 볼륨.
 - Argo CD·Jenkins 화면은 ClusterIP라 밖에서 바로 열 수 없다. `kubectl port-forward`로 연다.
   ```
@@ -262,6 +263,8 @@ EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
 - 계정의 EIP 한도(기본 5)가 NAT 3개 + 시연 EC2 1개를 담을 수 있는지 확인한다.
 
 ### 앱 팀에 전달할 것
+
+- 앱 배포 설정은 [venfit-deploy](https://github.com/refactory-lgcns6th/venfit-deploy)의 `apps/<앱>/`에 둔다. 이 레포의 이름(네임스페이스, IRSA 역할, 비밀 값, PriorityClass, gp3)을 그대로 쓴다.
 
 - 파드 우선순위: `priorityClassName`을 꼭 쓴다. `install_k8s_addons = true`일 때 이 레포가 만든다.
   - `venfit-business`: 웹·백엔드, 에이전트, ERP 어댑터, 동기화(`mirror`), Redis
