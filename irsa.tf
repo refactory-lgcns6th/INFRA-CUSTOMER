@@ -63,7 +63,7 @@ locals {
     app           = [aws_secretsmanager_secret.central.arn, aws_db_instance.this.master_user_secret[0].secret_arn]
     erp           = [aws_secretsmanager_secret.erp.arn]
     crawl         = [aws_secretsmanager_secret.web_search.arn]
-    observability = [aws_secretsmanager_secret.slack.arn]
+    observability = [aws_secretsmanager_secret.slack.arn, aws_secretsmanager_secret.grafana_admin.arn]
   }
 }
 

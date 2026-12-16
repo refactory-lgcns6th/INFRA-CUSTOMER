@@ -22,7 +22,7 @@
 | `rds.tf` | PostgreSQL 16(pgvector), db.t4g.small, 단일 AZ | 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
 | `s3.tf` | `documents`(첨부 파일·메일 원문), `mirror`(중앙 묶음 임시), `audit`(앱 감사 로그), `loki`(앱 로그), `sbom` | documents·audit·sbom은 버전 보관 |
 | `messaging.tf` | SQS(PR 등록 이벤트 + DLQ) | 로그인은 고객사 SSO(시연 Keycloak), 메일은 고객사 메일 시스템(시연 EC2 메일 서버). Cognito·SES 없음 |
-| `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리(erp, central, web-search, slack), 예산(250 USD), PriorityClass 2개 | `mirror` = 동기화 작업 |
+| `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리(erp, central, web-search, slack), Grafana 관리자 비밀 값(`grafana-admin`, 무작위 비밀번호), 예산(250 USD), PriorityClass 2개 | `mirror` = 동기화 작업 |
 | `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할 | IAM 권한 없으면 버킷만 |
 
 클러스터 안에서 도는 것(앱 매니페스트는 이 레포 밖, Argo CD로 배포): 웹·백엔드(React·Spring Boot), 에이전트(Python·LangGraph), ERP 어댑터(온프레미스와 통신하는 유일한 서비스), Redis(파드 1개, 영구 저장 없음), 웹 탐색, 동기화 작업(`mirror`), Jenkins, Argo CD, 관측(Fluent Bit·Loki·Grafana·Phoenix), 점검(Falco·Trivy Operator).
@@ -69,7 +69,7 @@
 | `venfit-erp` | ERP 어댑터 | 없음 | `erp` |
 | `venfit-agent` | 에이전트, Redis | `agent` → Bedrock | 없음 |
 | `venfit-crawl` | 웹 탐색 | 없음 | `web-search` |
-| `observability` | Fluent Bit, Loki, Grafana, Phoenix, Falco, Trivy Operator | `loki` → S3 loki / `grafana` → CloudWatch 지표 읽기 | `slack` |
+| `observability` | Fluent Bit, Loki, Grafana, Phoenix, Falco, Trivy Operator | `loki` → S3 loki / `grafana` → CloudWatch 지표 읽기 | `slack`, `grafana-admin` |
 | `cicd` | Jenkins | `jenkins-push` → 앱 ECR 푸시, S3 sbom(쓰기만) | — |
 
 - v2.0 그림의 "관측" 네임스페이스는 쿠버네티스 이름 규칙(영문 소문자) 때문에 `observability`로 쓴다.
