@@ -1,7 +1,7 @@
 # INFRA-CUSTOMER
 
 **사내 설치형 벤핏** 인프라(Terraform). 벤핏은 SaaS가 아니라 고객사 AWS 계정에 설치하는 제품이다.
-프로젝트에서는 교육용 AWS 계정을 **고객사 A**로 보고 설치한다(서울 리전, 가용 영역 a·b·c). 기준 문서는 **클라우드 아키텍처 v2.2와 사용 신청서 v8(364.53 USD)**이다.
+프로젝트에서는 교육용 AWS 계정을 **고객사 A**로 보고 설치한다(서울 리전, 가용 영역 a·b·c). 기준 문서는 **클라우드 아키텍처 v2.4와 사용 신청서 v10(400.94 USD)**이다.
 
 - 거래 내용은 고객사 밖으로 나가지 않는다. 중앙에는 관리자가 승인한 신호(사업자번호, 품목)만 올라간다.
 - 벤핏 중앙 서버 인프라는 [INFRA-CENTRAL](https://github.com/refactory-lgcns6th/INFRA-CENTRAL)에 있고, 두 레포는 서로 참조하지 않는다. 연결은 항상 고객사가 먼저 중앙 배포 API(HTTPS)를 부르는 것뿐이다.
@@ -11,21 +11,21 @@
 
 | 파일 | 자원 | 비고 |
 |---|---|---|
-| `network.tf` | VPC: 퍼블릭(NAT 1개만), 프라이빗(EKS 노드·내부 ALB), DB 서브넷. S3 게이트웨이 엔드포인트, 가상 프라이빗 게이트웨이, VPC 흐름 로그 | 유료 인터페이스 엔드포인트 없음 |
+| `network.tf` | VPC: 가용 영역 a·b·c마다 퍼블릭(NAT, 평소 a에 1개만), 프라이빗(EKS 노드·내부 ALB), DB 서브넷, 모두 9개. S3 게이트웨이 엔드포인트, 가상 프라이빗 게이트웨이, VPC 흐름 로그 | 유료 인터페이스 엔드포인트 없음 |
 | `security.tf` | CloudTrail(S3 + CloudWatch Logs), GuardDuty, AWS Backup(RDS, 보관소 잠금) | 항목별 `enable_*`(기본 true) |
 | `vpn.tf` | 고객 게이트웨이, Site-to-Site VPN(정적 경로), 터널 정보 비밀 값 | `enable_vpn`(기본 true) |
 | `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, EC2 t3.large(strongSwan + ERP 2종 + Keycloak + 메일 서버), 시연용 비밀 값. 팀원은 SSM 포트 포워딩으로 접속 | `enable_demo_onprem`(기본 true) |
-| `eks.tf` | EKS 1.35(VPC CNI 네트워크 정책 켬) + 관리형 노드 그룹(AL2023, Spot t3.large·t3a.large 3대) | 시연 주간만 온디맨드 |
+| `eks.tf` | EKS 1.35(VPC CNI 네트워크 정책 켬) + 관리형 노드 그룹(AL2023, Spot t3.large·t3a.large 3대, 영역마다 1대) | 시연 주간 `demo_ha`: 온디맨드 6대, RDS Multi-AZ, NAT 3개 |
 | `eks_addons.tf` | ALB 컨트롤러, External Secrets, EBS CSI + gp3 StorageClass, Argo CD(`argocd`), Jenkins(`cicd`) | `install_k8s_addons = true`일 때 |
 | `schedule.tf` | 평일 근무시간 스케줄: 노드 ASG 예약 조정, RDS·시연 EC2 시작·중지 | `enable_work_hours_schedule`(기본 true) |
 | `irsa.tf` | 파드별 IAM 역할: 에이전트(Bedrock Haiku 5.5만), 백엔드(SQS·S3·감사 로그), 동기화(S3), Loki(S3), Grafana(CloudWatch 지표), 네임스페이스별 비밀 값 읽기, EBS CSI, Jenkins 푸시(ECR·SBOM) | 아래 "네임스페이스와 서비스 계정" |
 | `rds.tf` | PostgreSQL 16(pgvector), db.t4g.small, 단일 AZ | 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
 | `s3.tf` | `documents`(첨부 파일·메일 원문), `mirror`(중앙 묶음 임시), `audit`(앱 감사 로그), `loki`(앱 로그), `sbom` | documents·audit·sbom은 버전 보관 |
 | `messaging.tf` | SQS(PR 등록 이벤트 + DLQ) | 로그인은 고객사 SSO(시연 Keycloak), 메일은 고객사 메일 시스템(시연 EC2 메일 서버). Cognito·SES 없음 |
-| `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리(erp, central, web-search, slack), 예산 | `mirror` = 동기화 작업 |
+| `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리(erp, central, web-search, slack), 예산(250 USD), PriorityClass 2개 | `mirror` = 동기화 작업 |
 | `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할 | IAM 권한 없으면 버킷만 |
 
-클러스터 안에서 도는 것(앱 매니페스트는 이 레포 밖): 웹·백엔드(React·Spring Boot), 에이전트(Python·LangGraph), ERP 어댑터(ERP와 통신하는 유일한 서비스), 웹 탐색, 동기화 작업(`mirror`), Jenkins, Argo CD.
+클러스터 안에서 도는 것(앱 매니페스트는 이 레포 밖, Argo CD로 배포): 웹·백엔드(React·Spring Boot), 에이전트(Python·LangGraph), ERP 어댑터(온프레미스와 통신하는 유일한 서비스), Redis(파드 1개, 영구 저장 없음), 웹 탐색, 동기화 작업(`mirror`), Jenkins, Argo CD, 관측(Fluent Bit·Loki·Grafana·Phoenix), 점검(Falco·Trivy Operator).
 테이블은 여기서 만들지 않는다. 사내 DB 스키마는 BE 레포 마이그레이션이 만든다.
 
 ## 처음 시작하는 순서 (계정 권한 확인 뒤)
@@ -56,6 +56,8 @@
 8. 비밀 값 넣기(콘솔이나 CLI): `venfit-customer-a/erp`(시연이면 아래 "벤핏(BE) 연결 값"), `central`, `web-search`
 9. VPN 터널 확인: VPC 콘솔 → Site-to-Site VPN 연결에서 터널 1이 UP인지 본다(근무시간에만, 시연 EC2가 켜져 있을 때).
 10. Billing 콘솔에서 비용 할당 태그 `Component`를 활성화한다(아래 "비용").
+11. 12/20까지: 온디맨드 vCPU 한도(16 이상), EIP 한도, a·b·c에서 t3.large를 띄울 수 있는지 확인한다(아래 "시연 주간 이중화").
+12. 시연 주간 전환: `demo_ha = true` → PR에서 plan 확인 → 사람이 apply(아래 "시연 주간 이중화"). 1/23에 전체 삭제한다.
 
 ## 네임스페이스와 서비스 계정 (아키텍처 v2.0)
 
@@ -210,7 +212,7 @@ aws ssm start-session --target $ID --document-name AWS-StartPortForwardingSessio
 브라우저에서 `http://localhost:<localPortNumber>`로 연다. 명령 창을 닫으면 연결이 끊긴다.
 EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
 
-## 운영 시간 (신청서 v8)
+## 운영 시간 (신청서 v10)
 
 - 노드, RDS, 시연 EC2는 **평일 09:00~18:00(Asia/Seoul)에만** 켠다. 밤·주말에는 노드 0대, RDS 중지, 시연 EC2 중지.
   - 노드: 평일 08:50 desired 3, 18:00 desired 0 (ASG 예약 조정)
@@ -286,11 +288,13 @@ PR마다 `terraform fmt`, `validate`, `tflint`가 돈다(AWS 접속 없음). pla
 
 ## 비용
 
-- 기준: **사용 신청서 v8, 364.53 USD.** 운영 시간 규칙을 지켜야 이 금액에 맞는다.
+- 기준: **사용 신청서 v10, 400.94 USD.** 운영 시간 규칙을 지켜야 이 금액에 맞는다.
   - 평일 09:00~18:00에만: 노드, RDS, 시연 EC2 (`schedule.tf`가 자동으로 켜고 끈다)
   - 12/21~1/22 동안 계속: EKS 컨트롤 플레인(1.35, 표준 지원 0.10 USD/시간), NAT, 내부 ALB, Site-to-Site VPN
   - 공휴일(12/25, 1/1)은 사람이 끈다
-- 월 예산 경보: `budget_limit_usd`(기본 250 USD). 실제 80%, 예측 100%를 넘으면 `budget_emails`로 메일이 간다.
+  - 시연 주간(1/19~1/22)만 `demo_ha = true`: 노드 온디맨드 6대, NAT 3개, RDS Multi-AZ. 이 기간 비용이 가장 크다
+  - 1/23에 전체 삭제한다
+- 월 예산 경보: `budget_limit_usd`(기본 250 USD). 실제 80%, 예측 100%를 넘으면 `budget_emails`로 메일이 간다. 신청 금액을 12월 중순~1월 하순 두 달에 나눠 쓰므로 한 달 기준을 250으로 둔다.
 - 보관: 운영 로그 30일(CloudWatch, Loki), 감사·보안 로그 1년(S3). 위 "보안 · 복구 · 보존" 참고.
 - **서비스별 실제 비용 재기:** 주요 자원에 `Component` 태그를 붙였다.
 
