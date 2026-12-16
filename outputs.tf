@@ -98,3 +98,14 @@ output "bedrock_app_profile_arns" {
   description = "모델별 애플리케이션 추론 프로필 ARN. 에이전트 앱이 modelId로 쓴다(비용이 모델별로 나뉜다)"
   value       = { for id, p in aws_bedrock_inference_profile.app : id => p.arn }
 }
+
+output "ha_status" {
+  description = "시연 주간 이중화(demo_ha) 상태: NAT 개수, RDS Multi-AZ, 노드 구매 방식·수"
+  value = {
+    demo_ha            = var.demo_ha
+    nat_gateway_count  = length(module.vpc.natgw_ids)
+    rds_multi_az       = aws_db_instance.this.multi_az
+    node_capacity_type = local.node_capacity_type
+    node_desired       = local.node_desired
+  }
+}

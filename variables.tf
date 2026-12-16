@@ -27,8 +27,9 @@ variable "vpc_cidr" {
 }
 
 variable "azs" {
-  type    = list(string)
-  default = ["ap-northeast-2a", "ap-northeast-2c"]
+  description = "가용 영역 3곳(아키텍처 v2.4). 영역마다 퍼블릭·프라이빗·DB 서브넷 하나씩, 모두 9개. 어느 영역에서 t3.large를 못 띄우면 그 영역을 d로 바꾼다"
+  type        = list(string)
+  default     = ["ap-northeast-2a", "ap-northeast-2b", "ap-northeast-2c"]
 }
 
 # ---------- Site-to-Site VPN / 시연용 온프레미스 ----------
@@ -152,14 +153,14 @@ variable "node_min" {
 }
 
 variable "node_desired" {
-  description = "근무시간 노드 수. 두 AZ(a·c)에 2대·1대로 나뉜다"
+  description = "근무시간 노드 수. 가용 영역 a·b·c에 1대씩 나뉜다. demo_ha = true이면 6"
   type        = number
   default     = 3
 }
 
 variable "node_max" {
   type    = number
-  default = 4
+  default = 6
 }
 
 variable "enable_work_hours_schedule" {
@@ -194,8 +195,8 @@ variable "enable_bedrock_app_profiles" {
 }
 
 # ---------- DB ----------
-variable "enable_ha_test" {
-  description = "고가용성 테스트 때만 true: 가용 영역마다 NAT, RDS Multi-AZ(대기). 끝나면 false로 되돌린다"
+variable "demo_ha" {
+  description = "시연 주간(1/19~1/22)에만 true. 노드 6대 온디맨드, RDS Multi-AZ, NAT 영역별"
   type        = bool
   default     = false
 }
