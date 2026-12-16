@@ -30,6 +30,8 @@
 
 ## 처음 시작하는 순서 (계정 권한 확인 뒤)
 
+날짜별 점검표는 [docs/runbook.md](docs/runbook.md), 신청서 v10과 맞춰 볼 사용량 표는 [docs/cost-check.md](docs/cost-check.md)에 있다.
+
 1. 노트북에 교육용 계정 IAM 사용자를 프로필 `bootcamp`로 등록한다.
 2. bootstrap (로컬 state):
    ```
@@ -56,7 +58,7 @@
 8. 비밀 값 넣기(콘솔이나 CLI): `venfit-customer-a/erp`(시연이면 아래 "벤핏(BE) 연결 값"), `central`, `web-search`
 9. VPN 터널 확인: VPC 콘솔 → Site-to-Site VPN 연결에서 터널 1이 UP인지 본다(근무시간에만, 시연 EC2가 켜져 있을 때).
 10. Billing 콘솔에서 비용 할당 태그 `Component`를 활성화한다(아래 "비용").
-11. 12/20까지: 온디맨드 vCPU 한도(16 이상), EIP 한도, a·b·c에서 t3.large를 띄울 수 있는지 확인한다(아래 "시연 주간 이중화").
+11. 12/20까지: 온디맨드 vCPU 한도(16 이상), EIP 한도, a·b·c에서 t3.large를 띄울 수 있는지 확인한다(아래 "시연 주간 이중화"). `AWS_PROFILE=bootcamp scripts/preflight.sh`가 조회 명령만으로 한 번에 본다. 계정을 받으면 bootstrap보다 먼저 돌린다.
 12. 시연 주간 전환: `demo_ha = true` → PR에서 plan 확인 → 사람이 apply(아래 "시연 주간 이중화"). 1/23에 전체 삭제한다.
 
 ## 네임스페이스와 서비스 계정 (아키텍처 v2.0)
