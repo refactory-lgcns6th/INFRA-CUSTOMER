@@ -1,7 +1,7 @@
 # INFRA-CUSTOMER
 
 **사내 설치형 벤핏** 인프라(Terraform). 벤핏은 SaaS가 아니라 고객사 AWS 계정에 설치하는 제품이다.
-프로젝트에서는 교육용 AWS 계정을 **고객사 A**로 보고 설치한다(서울 리전, 가용 영역 a·c). 기준 문서는 클라우드 아키텍처 v1.9와 사용 신청서 v4이고, 시연 구성은 아키텍처 v2.0을 따른다.
+프로젝트에서는 교육용 AWS 계정을 **고객사 A**로 보고 설치한다(서울 리전, 가용 영역 a·c). 기준 문서는 **클라우드 아키텍처 v2.2와 사용 신청서 v8(364.53 USD)**이다.
 
 - 거래 내용은 고객사 밖으로 나가지 않는다. 중앙에는 관리자가 승인한 신호(사업자번호, 품목)만 올라간다.
 - 벤핏 중앙 서버 인프라는 [INFRA-CENTRAL](https://github.com/refactory-lgcns6th/INFRA-CENTRAL)에 있고, 두 레포는 서로 참조하지 않는다. 연결은 항상 고객사가 먼저 중앙 배포 API(HTTPS)를 부르는 것뿐이다.
@@ -121,20 +121,33 @@
 - **확인 필요:** Global 프로필을 복사한 애플리케이션 추론 프로필을 부를 때 필요한 IAM 예시가 AWS 문서에 없다. 지금은 프로필 ARN과 기반 모델(프로필 조건)을 함께 허용했다. 계정 연결 뒤 실제 호출로 확인한다.
 - 모델 실험은 로컬에서 하고, AWS에서는 통합 테스트·시연·비용 측정만 한다. Bedrock 콘솔에서 쓸 모델의 사용 신청(Model access)을 먼저 한다.
 
-## 보안 · 복구 (아키텍처 v2.0)
+## 보안 · 복구 · 보존 (아키텍처 v2.2)
 
 | 구성 | 하는 일 | 변수 |
 |---|---|---|
-| CloudTrail | 다중 리전 트레일, 관리 이벤트만. S3(`venfit-customer-a-cloudtrail-<계정>`, 90일)에 보관하고 CloudWatch Logs(`/venfit-customer-a/cloudtrail`, 7일)에도 보낸다. 로그 파일 무결성 검증 켬 | `enable_cloudtrail`, `cloudtrail_s3_retention_days` |
+| CloudTrail | 다중 리전 트레일, 관리 이벤트만. S3(`venfit-customer-a-cloudtrail-<계정>`, 1년)에 보관하고 CloudWatch Logs(`/venfit-customer-a/cloudtrail`, 30일)에도 보낸다. 로그 파일 무결성 검증 켬 | `enable_cloudtrail`, `cloudtrail_s3_retention_days` |
 | GuardDuty | 위협 탐지. 보호 기능은 계정 기본값을 따른다 | `enable_guardduty` |
 | AWS Backup | RDS를 평일 12:00(KST)에 백업, 7일 보관. 보관소 잠금(거버넌스 모드)으로 보관 기간 안에는 지울 수 없다 | `enable_backup`, `backup_retention_days` |
-| VPC 흐름 로그 | 모든 트래픽, 10분 단위 → CloudWatch Logs(7일) | `enable_flow_logs` |
-| EKS 제어부 로그 | audit·api·authenticator → CloudWatch Logs(7일) | `log_retention_days` |
+| VPC 흐름 로그 | 모든 트래픽, 10분 단위 → CloudWatch Logs(30일) | `enable_flow_logs` |
+| EKS 제어부 로그 | audit·api·authenticator → CloudWatch Logs(30일) | `log_retention_days` |
 
 - CloudTrail, 흐름 로그, Backup은 서비스용 IAM 역할을 만든다. 역할을 만들 수 없는 계정이면 해당 `enable_*`를 `false`로 둔다.
 - 계정에 탐지기나 조직 트레일이 이미 있으면 GuardDuty는 끄고, CloudTrail은 중복 비용(두 번째 트레일의 관리 이벤트는 유료)을 확인한다.
 - 탐지 알림(CloudWatch 경보 → Slack)은 관측 작업에서 붙인다.
 - 하지 않는 것: Network Firewall, WAF(입구가 내부 ALB), SIEM.
+
+보존 기간 (요구사항 NFR-RET-001·ISO-001의 가정값):
+
+| 무엇 | 기간 | 어디서 정하나 |
+|---|---|---|
+| 운영 로그: CloudWatch Logs(흐름 로그, EKS 제어부, CloudTrail 사본), 앱 로그(Loki) | 30일 | `log_retention_days`, `loki_s3_retention_days` |
+| 감사·보안 로그: CloudTrail S3, 앱 감사 로그 S3(`audit`) | 1년 | `cloudtrail_s3_retention_days`, `audit_retention_days` |
+| RDS 자동 백업(시점 복구) | 7일 | `rds.tf`, AWS Backup은 `backup_retention_days` |
+
+- 감사·보안 로그 버킷은 버킷 정책으로 **앱 역할(IRSA 역할 전부)의 삭제·수명 주기·버킷 정책 변경을 명시적으로 거부**한다. 지우는 것은 수명 주기(1년)뿐이다.
+- 복구 목표: RTO 4시간, RPO 1시간. RDS 자동 백업은 5분 단위로 트랜잭션 로그를 남기므로 시점 복구로 RPO 1시간을 맞춘다. 복구 절차(새 인스턴스로 시점 복구 → 앱 연결 주소 변경)는 사람이 한다.
+
+나중 작업(이 레포에서 하지 않음): 쿠버네티스 NetworkPolicy. 외부로는 공공데이터포털(국세청 사업자 조회)만 열고, 온프레미스 대역(`onprem_cidr`)은 ERP 어댑터(`venfit-erp`)만 나가게 한다. VPC CNI의 NetworkPolicy 기능은 이미 켜 두었다.
 
 ## 온프레미스 연결 (Site-to-Site VPN)
 
@@ -197,7 +210,7 @@ aws ssm start-session --target $ID --document-name AWS-StartPortForwardingSessio
 브라우저에서 `http://localhost:<localPortNumber>`로 연다. 명령 창을 닫으면 연결이 끊긴다.
 EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
 
-## 운영 시간 (신청서 v4)
+## 운영 시간 (신청서 v8)
 
 - 노드, RDS, 시연 EC2는 **평일 09:00~18:00(Asia/Seoul)에만** 켠다. 밤·주말에는 노드 0대, RDS 중지, 시연 EC2 중지.
   - 노드: 평일 08:50 desired 3, 18:00 desired 0 (ASG 예약 조정)
@@ -243,12 +256,12 @@ PR마다 `terraform fmt`, `validate`, `tflint`가 돈다(AWS 접속 없음). pla
 
 ## 비용
 
-- 기준: **사용 신청서 v4, 313.49 USD.** 운영 시간 규칙을 지켜야 이 금액에 맞는다.
+- 기준: **사용 신청서 v8, 364.53 USD.** 운영 시간 규칙을 지켜야 이 금액에 맞는다.
   - 평일 09:00~18:00에만: 노드, RDS, 시연 EC2 (`schedule.tf`가 자동으로 켜고 끈다)
   - 12/21~1/22 동안 계속: EKS 컨트롤 플레인(1.35, 표준 지원 0.10 USD/시간), NAT, 내부 ALB, Site-to-Site VPN
   - 공휴일(12/25, 1/1)은 사람이 끈다
-- 월 예산 경보: `budget_limit_usd`(기본 200 USD). 실제 80%, 예측 100%를 넘으면 `budget_emails`로 메일이 간다.
-- CloudWatch 로그 보관은 7일(`log_retention_days`), Loki 버킷은 30일(`loki_s3_retention_days`).
+- 월 예산 경보: `budget_limit_usd`(기본 250 USD). 실제 80%, 예측 100%를 넘으면 `budget_emails`로 메일이 간다.
+- 보관: 운영 로그 30일(CloudWatch, Loki), 감사·보안 로그 1년(S3). 위 "보안 · 복구 · 보존" 참고.
 - **서비스별 실제 비용 재기:** 주요 자원에 `Component` 태그를 붙였다.
 
   | 값 | 자원 |
@@ -269,7 +282,7 @@ PR마다 `terraform fmt`, `validate`, `tflint`가 돈다(AWS 접속 없음). pla
   - Bedrock 호출 비용은 애플리케이션 추론 프로필로 불렀을 때만 `Component = bedrock`·`Model` 태그로 나뉜다. 모델 ID로 직접 부르면 서비스(Amazon Bedrock) 합계로만 보인다.
 - 끝나면 `db_deletion_protection = false` → `terraform destroy`.
   - Backup 보관소는 복구 지점이 남아 있으면 지워지지 않는다. 보관 기간(7일)이 지나기를 기다리거나, 권한 있는 사람이 보관소 잠금을 풀고 복구 지점을 지운 뒤 destroy 한다.
-  - CloudTrail 버킷에 로그가 남아 있으면 버킷이 지워지지 않는다. 버킷을 비운 뒤 destroy 한다.
+  - CloudTrail·감사 로그 버킷에 로그가 남아 있으면 버킷이 지워지지 않는다. 앱 역할이 아닌 관리자 권한으로 버킷을 비운 뒤 destroy 한다.
 
 ## 지킬 것
 

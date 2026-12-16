@@ -1,6 +1,6 @@
 # documents : 견적서 원본(차수별 전부), 메일 원문, 에이전트 탐색 원문
 # mirror    : 중앙에서 받은 Parquet 묶음을 적재 전 잠시 두는 곳
-# audit     : 앱 감사 로그 (백엔드는 쓰기만)
+# audit     : 앱 감사 로그 (백엔드는 쓰기만, 1년 보관, 앱 역할의 삭제는 버킷 정책으로 거부)
 # loki      : 앱 로그 저장 (Loki)
 # sbom      : 이미지별 SBOM (Jenkins 5단계)
 locals {
@@ -84,4 +84,55 @@ resource "aws_s3_bucket_lifecycle_configuration" "loki" {
       days = var.loki_s3_retention_days
     }
   }
+}
+
+# ---------- 감사 로그: 1년 보관, 앱 역할은 지울 수 없다 ----------
+# 감사·보안 로그 보존 1년(요구사항 NFR-RET-001·ISO-001 가정값). 수명 주기 만료는 S3가 하므로 아래 거부와 상관없다.
+resource "aws_s3_bucket_lifecycle_configuration" "audit" {
+  bucket = aws_s3_bucket.this["audit"].id
+  rule {
+    id     = "expire-audit"
+    status = "Enabled"
+    filter {}
+    expiration {
+      days = var.audit_retention_days
+    }
+    noncurrent_version_expiration {
+      noncurrent_days = var.audit_retention_days
+    }
+  }
+}
+
+data "aws_iam_policy_document" "audit_bucket" {
+  statement {
+    sid       = "DenyDeleteByAppRoles"
+    effect    = "Deny"
+    actions   = local.log_bucket_protected_actions
+    resources = [aws_s3_bucket.this["audit"].arn, "${aws_s3_bucket.this["audit"].arn}/*"]
+    principals {
+      type        = "AWS"
+      identifiers = local.app_role_arns
+    }
+  }
+
+  statement {
+    sid       = "DenyInsecureTransport"
+    effect    = "Deny"
+    actions   = ["s3:*"]
+    resources = [aws_s3_bucket.this["audit"].arn, "${aws_s3_bucket.this["audit"].arn}/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "audit" {
+  bucket = aws_s3_bucket.this["audit"].id
+  policy = data.aws_iam_policy_document.audit_bucket.json
 }

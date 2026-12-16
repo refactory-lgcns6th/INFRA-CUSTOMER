@@ -1,5 +1,5 @@
 # 보안 · 복구 (계정 전체), 클라우드 아키텍처 v2.0
-#   - CloudTrail: 계정의 모든 API 호출 기록. S3에 보관하고, 탐지 알림용으로 CloudWatch Logs에도 보낸다
+#   - CloudTrail: 계정의 모든 API 호출 기록. S3에 1년 보관(앱 역할 삭제 거부)하고, 탐지 알림용으로 CloudWatch Logs(30일)에도 보낸다
 #   - GuardDuty: 위협 탐지 (계정에서 허용될 때)
 #   - AWS Backup: RDS 스냅샷. 보관소 잠금으로 보관 기간 안에는 백업을 지울 수 없게 한다
 #   - VPC 흐름 로그는 network.tf(VPC 모듈), EKS 감사 로그는 eks.tf
@@ -88,6 +88,18 @@ data "aws_iam_policy_document" "cloudtrail_bucket" {
       test     = "StringEquals"
       variable = "aws:SourceArn"
       values   = ["arn:aws:cloudtrail:${var.region}:${local.account_id}:trail/${local.cloudtrail_name}"]
+    }
+  }
+
+  # 감사·보안 로그 1년 보관 중 앱 역할은 지울 수 없다
+  statement {
+    sid       = "DenyDeleteByAppRoles"
+    effect    = "Deny"
+    actions   = local.log_bucket_protected_actions
+    resources = [aws_s3_bucket.cloudtrail[0].arn, "${aws_s3_bucket.cloudtrail[0].arn}/*"]
+    principals {
+      type        = "AWS"
+      identifiers = local.app_role_arns
     }
   }
 

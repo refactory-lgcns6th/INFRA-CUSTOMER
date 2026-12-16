@@ -29,5 +29,5 @@ budget_emails = ["you@example.com"]
 
 
 # 비용
-# budget_limit_usd   = 200
-# log_retention_days = 7
+# budget_limit_usd   = 250
+# log_retention_days = 30
