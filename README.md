@@ -239,19 +239,19 @@ EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
 | RDS | 단일 AZ | Multi-AZ (다른 영역에 대기) |
 | 08:50 노드 수 | 3 | 6 |
 
-켜기 (1/16 금요일 저녁)
-1. `terraform.tfvars`에 `demo_ha = true` → PR에서 plan 확인 → 사람이 main에서 apply.
-   - RDS 대기를 만드는 데 10~20분 걸린다. **RDS는 18:00에 멈추고, 멈춘 RDS는 바꿀 수 없다.** 18:00 전에 apply하거나, 사람이 RDS를 먼저 켠 뒤 apply 한다.
-   - 노드 그룹 구매 방식이 바뀌어 노드 그룹이 새로 만들어진다. 바로 6대가 뜨므로, apply 뒤 주말 동안은 사람이 ASG를 0대로 내린다(그러지 않으면 주말 내내 6대 요금이 나온다).
-     ```
-     aws autoscaling update-auto-scaling-group --auto-scaling-group-name <ASG 이름> --min-size 0 --desired-capacity 0
-     ```
+켜기 (1/19 월요일 아침, **아직 미정**: 켜는 날짜와 시각은 팀에서 확정한다)
+1. RDS가 켜진 뒤(평일 08:40 시작) `terraform.tfvars`에 `demo_ha = true` → PR에서 plan 확인 → 사람이 main에서 apply.
+   - 멈춘 RDS는 Multi-AZ로 바꿀 수 없다. RDS 상태가 "사용 가능"인지 먼저 본다.
+   - RDS 대기를 만드는 데 10~20분 걸린다.
+   - 노드 그룹 구매 방식이 바뀌어 노드 그룹이 새로 만들어진다(기존 Spot 노드를 지우고 온디맨드 6대로 교체). 바뀌는 동안 앱이 잠깐 멈출 수 있다.
    - NAT가 영역마다 생기며 프라이빗 라우팅이 바뀐다. 바뀌는 동안 잠깐 바깥 통신이 끊길 수 있다.
+   - 모두 합쳐 30분 안팎 걸린다고 보고, 시연·시험 전에 여유를 둔다. 이날 저녁 18:00부터는 스케줄이 평소처럼 노드를 0대로 내린다.
+   - 금요일(1/16) 저녁에 켜지 않는 이유: RDS가 이미 멈춰 있어 Multi-AZ로 바꿀 수 없고, 바로 뜬 온디맨드 6대가 주말 내내 요금을 낸다.
 2. `terraform output ha_status`로 NAT 개수(3), RDS Multi-AZ(true), 노드 구매 방식(ON_DEMAND)을 확인한다.
 
 끄기: 따로 끄지 않고 1/23 전체 삭제로 대신한다.
 
-시험 (1/19 오전, 사람이 실행)
+시험 (1/19 오전, 켠 뒤. 사람이 실행)
 1. a 영역 노드 2대를 비운다: `kubectl drain <노드> --ignore-daemonsets --delete-emptydir-data`
 2. RDS를 다른 영역으로 넘긴다: `aws rds reboot-db-instance --db-instance-identifier venfit-customer-a-db --force-failover`
 3. 남은 두 영역만으로 화면과 에이전트가 도는지 확인한 뒤 `kubectl uncordon <노드>`.
