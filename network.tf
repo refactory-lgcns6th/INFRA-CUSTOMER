@@ -19,10 +19,11 @@ module "vpc" {
 
   create_database_subnet_group = true
 
-  # 평소 NAT 1개(가용 영역 a). 고가용성 테스트 때만 가용 영역마다 1개(enable_ha_test)
+  # 평소 NAT 1개(가용 영역 a). 시연 주간(demo_ha)에는 영역마다 1개(3개).
+  # demo_ha를 켜면 NAT와 그 공인 IP(EIP)가 2개씩 늘어난다(계정의 EIP 한도 확인)
   enable_nat_gateway     = true
-  single_nat_gateway     = !var.enable_ha_test
-  one_nat_gateway_per_az = var.enable_ha_test
+  single_nat_gateway     = !var.demo_ha
+  one_nat_gateway_per_az = var.demo_ha
 
   enable_dns_hostnames = true
   enable_dns_support   = true

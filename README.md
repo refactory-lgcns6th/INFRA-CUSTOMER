@@ -1,7 +1,7 @@
 # INFRA-CUSTOMER
 
 **사내 설치형 벤핏** 인프라(Terraform). 벤핏은 SaaS가 아니라 고객사 AWS 계정에 설치하는 제품이다.
-프로젝트에서는 교육용 AWS 계정을 **고객사 A**로 보고 설치한다(서울 리전, 가용 영역 a·c). 기준 문서는 **클라우드 아키텍처 v2.2와 사용 신청서 v8(364.53 USD)**이다.
+프로젝트에서는 교육용 AWS 계정을 **고객사 A**로 보고 설치한다(서울 리전, 가용 영역 a·b·c). 기준 문서는 **클라우드 아키텍처 v2.2와 사용 신청서 v8(364.53 USD)**이다.
 
 - 거래 내용은 고객사 밖으로 나가지 않는다. 중앙에는 관리자가 승인한 신호(사업자번호, 품목)만 올라간다.
 - 벤핏 중앙 서버 인프라는 [INFRA-CENTRAL](https://github.com/refactory-lgcns6th/INFRA-CENTRAL)에 있고, 두 레포는 서로 참조하지 않는다. 연결은 항상 고객사가 먼저 중앙 배포 API(HTTPS)를 부르는 것뿐이다.
@@ -222,20 +222,50 @@ EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
   aws rds stop-db-instance --db-instance-identifier venfit-customer-a-db
   ```
 - 중지한 RDS는 7일이 지나면 AWS가 자동으로 다시 켠다. 평일 스케줄이 돌면 문제없지만, 연휴처럼 길게 끌 때는 확인한다.
-- 노드는 Spot(`t3.large`, `t3a.large`)으로 운영한다. **시연 주간(1/19~1/22)에만** `terraform.tfvars`에서 `node_capacity_type = "ON_DEMAND"`로 바꿔 apply한다.
-  - **이 값을 바꾸면 노드 그룹이 새로 만들어진다**(기존 노드를 지우고 교체). 근무시간 전에 바꾸고, 시연 주간이 끝나면 `SPOT`으로 되돌린다.
-  - 노드 그룹 ASG가 a·c 두 AZ에 고르게 나눠 3대를 2대·1대로 띄운다. 어느 AZ가 2대가 될지는 정할 수 없다.
+- 노드는 Spot(`t3.large`, `t3a.large`)으로 운영한다. **시연 주간(1/19~1/22)에는** `terraform.tfvars`에서 `demo_ha = true`로 바꿔 apply한다(온디맨드 6대, 아래 "시연 주간 이중화").
+  - **구매 방식이 바뀌면 노드 그룹이 새로 만들어진다**(기존 노드를 지우고 교체). `node_capacity_type`만 따로 바꿔도 마찬가지다.
+  - 노드 그룹 ASG가 a·b·c 세 영역에 고르게 나눠 3대를 1대씩 띄운다(Spot을 못 얻은 영역이 있으면 고르지 않을 수 있다).
 
-### 고가용성 테스트 (아키텍처 v2.0의 점선 자원)
+### 시연 주간 이중화 `demo_ha` (1/19~1/22, 아키텍처 v2.4)
 
-가용 영역 c의 NAT와 RDS 대기는 평소에 없고, 고가용성 테스트 때만 켠다.
+평소에는 Spot 노드 3대(영역마다 1대), NAT 1개(a), RDS 단일 AZ다. 시연 주간에만 `demo_ha = true`로 바꿔 영역 하나가 멈춰도 남은 두 영역이 전부를 받게 한다.
 
-1. 근무시간(RDS가 켜져 있을 때)에 `terraform.tfvars`에 `enable_ha_test = true` → apply
-   - 가용 영역 c에 NAT가 하나 더 생기고, 프라이빗 라우팅이 가용 영역마다 자기 NAT를 쓰게 바뀐다(바뀌는 동안 잠깐 바깥 통신이 끊길 수 있다)
-   - RDS가 Multi-AZ로 바뀐다(대기 인스턴스 생성, 수십 분)
-2. 테스트: RDS 장애 조치(`aws rds reboot-db-instance --force-failover`는 사람이 실행), 노드 한 가용 영역 비우기 등
-3. 끝나면 `enable_ha_test = false` → apply. NAT와 대기가 지워진다
-- 켜 둔 동안 비용: NAT 1개 추가(시간당 요금 + 처리 GB당 요금), RDS 요금 약 두 배. 테스트하는 날에만 켠다.
+| | 평소 (`demo_ha = false`) | 시연 주간 (`demo_ha = true`) |
+|---|---|---|
+| 노드 | Spot 3대, 영역마다 1대 | 온디맨드 6대, 영역마다 2대 (`node_capacity_type`보다 우선) |
+| NAT | 1개 (a) | 영역마다 1개 (3개, 공인 IP도 3개) |
+| RDS | 단일 AZ | Multi-AZ (다른 영역에 대기) |
+| 08:50 노드 수 | 3 | 6 |
+
+켜기 (1/16 금요일 저녁)
+1. `terraform.tfvars`에 `demo_ha = true` → PR에서 plan 확인 → 사람이 main에서 apply.
+   - RDS 대기를 만드는 데 10~20분 걸린다. **RDS는 18:00에 멈추고, 멈춘 RDS는 바꿀 수 없다.** 18:00 전에 apply하거나, 사람이 RDS를 먼저 켠 뒤 apply 한다.
+   - 노드 그룹 구매 방식이 바뀌어 노드 그룹이 새로 만들어진다. 바로 6대가 뜨므로, apply 뒤 주말 동안은 사람이 ASG를 0대로 내린다(그러지 않으면 주말 내내 6대 요금이 나온다).
+     ```
+     aws autoscaling update-auto-scaling-group --auto-scaling-group-name <ASG 이름> --min-size 0 --desired-capacity 0
+     ```
+   - NAT가 영역마다 생기며 프라이빗 라우팅이 바뀐다. 바뀌는 동안 잠깐 바깥 통신이 끊길 수 있다.
+2. `terraform output ha_status`로 NAT 개수(3), RDS Multi-AZ(true), 노드 구매 방식(ON_DEMAND)을 확인한다.
+
+끄기: 따로 끄지 않고 1/23 전체 삭제로 대신한다.
+
+시험 (1/19 오전, 사람이 실행)
+1. a 영역 노드 2대를 비운다: `kubectl drain <노드> --ignore-daemonsets --delete-emptydir-data`
+2. RDS를 다른 영역으로 넘긴다: `aws rds reboot-db-instance --db-instance-identifier venfit-customer-a-db --force-failover`
+3. 남은 두 영역만으로 화면과 에이전트가 도는지 확인한 뒤 `kubectl uncordon <노드>`.
+
+미리 확인 (12/20)
+- 교육용 계정의 온디맨드 vCPU 한도가 16 이상이어야 한다(노드 6대 × 2 + 시연 EC2 2 = 14 vCPU). Service Quotas의 "Running On-Demand Standard instances"로 본다.
+- a·b·c 모두에서 t3.large를 띄울 수 있는지 확인한다. 안 되는 영역이 있으면 `azs`에서 그 영역을 d로 바꾼다.
+- 계정의 EIP 한도(기본 5)가 NAT 3개 + 시연 EC2 1개를 담을 수 있는지 확인한다.
+
+### 앱 팀에 전달할 것
+
+- 파드 우선순위: `priorityClassName`을 꼭 쓴다. `install_k8s_addons = true`일 때 이 레포가 만든다.
+  - `venfit-business`: 웹·백엔드, 에이전트, ERP 어댑터, 동기화(`mirror`), Redis
+  - `venfit-platform`: Jenkins, 관측(Fluent Bit·Loki·Grafana·Phoenix), 점검(Falco·Trivy Operator)
+- 웹·백엔드·에이전트는 `topology.kubernetes.io/zone` 기준 `topologySpreadConstraints`로 영역에 나눈다(시연 주간에 영역 하나가 멈춰도 남게).
+- Redis는 클러스터 안 파드 1개, 영구 저장 없음.
 
 ### 스케줄러 IAM 역할을 만들 수 없을 때
 

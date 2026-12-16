@@ -8,8 +8,8 @@ budget_emails = ["you@example.com"]
 # 두 번째 apply에서 켠다 (ALB 컨트롤러, External Secrets, EBS CSI, Argo CD, Jenkins)
 # install_k8s_addons = true
 
-# 시연 주간(1/19~1/22)에만 온디맨드. 바꾸면 노드 그룹이 교체된다
-# node_capacity_type = "ON_DEMAND"
+# 시연 주간(1/19~1/22) 이중화: 노드 온디맨드 6대, RDS Multi-AZ, NAT 영역별. 1/16(금) 18:00 전에 켠다(README)
+# demo_ha = true
 
 # 평일 근무시간 스케줄을 끌 때 (IAM 역할을 만들 수 없는 계정 등)
 # enable_work_hours_schedule = false
