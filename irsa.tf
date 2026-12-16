@@ -2,6 +2,20 @@
 # 서비스 계정 이름(네임스페이스:이름)은 앱 배포 설정과 맞춘다.
 # 네임스페이스는 바깥으로 나가는 통신 규칙이 같은 것끼리 묶는다(클라우드 아키텍처 v2.0).
 locals {
+  # 감사·보안 로그 버킷에서 삭제를 명시적으로 거부할 앱 역할(irsa 모듈이 만드는 역할 전부)
+  app_role_arns = concat(
+    [
+      module.irsa_agent.iam_role_arn,
+      module.irsa_backend.iam_role_arn,
+      module.irsa_mirror.iam_role_arn,
+      module.irsa_jenkins_push.iam_role_arn,
+      module.irsa_loki.iam_role_arn,
+      module.irsa_grafana.iam_role_arn,
+    ],
+    [for m in module.irsa_secret_reader : m.iam_role_arn],
+  )
+  log_bucket_protected_actions = ["s3:DeleteObject", "s3:DeleteObjectVersion", "s3:PutLifecycleConfiguration", "s3:PutBucketPolicy", "s3:DeleteBucketPolicy"]
+
   namespaces = {
     app           = "venfit-app"    # 웹·백엔드, 동기화 작업(mirror), 이벤트 처리기, 스케줄러
     erp           = "venfit-erp"    # ERP 어댑터 (ERP와 통신하는 유일한 서비스)

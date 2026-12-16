@@ -224,12 +224,18 @@ variable "db_deletion_protection" {
 variable "budget_limit_usd" {
   description = "월 예산. 실제 80%, 예측 100%에서 메일 알림"
   type        = number
-  default     = 200
+  default     = 250
 }
 
 variable "budget_emails" {
   type    = list(string)
   default = []
+}
+
+variable "audit_retention_days" {
+  description = "감사 로그 S3 버킷 보관 기간(일). 요구사항 NFR-RET-001·ISO-001 가정값 1년"
+  type        = number
+  default     = 365
 }
 
 variable "loki_s3_retention_days" {
@@ -239,8 +245,9 @@ variable "loki_s3_retention_days" {
 }
 
 variable "log_retention_days" {
-  type    = number
-  default = 7
+  description = "CloudWatch 로그 그룹 보관 기간(일): VPC 흐름 로그, EKS 제어부, CloudTrail 사본. 운영 로그 30일(NFR-RET-001 가정값)"
+  type        = number
+  default     = 30
 }
 
 # ---------- 보안 · 복구 (security.tf) ----------
@@ -254,7 +261,7 @@ variable "enable_cloudtrail" {
 variable "cloudtrail_s3_retention_days" {
   description = "CloudTrail 로그를 S3에 남기는 기간(일)"
   type        = number
-  default     = 90
+  default     = 365
 }
 
 variable "enable_guardduty" {
