@@ -53,6 +53,27 @@ resource "aws_secretsmanager_secret" "web_search" {
   description = "메타데이터 탐색용 웹 검색 API 키"
 }
 
+# Grafana 관리자 계정. 차트가 동기화마다 비밀번호를 새로 만들지 않도록 여기서 한 번 만든다.
+# 값은 state에도 남는다. 출력하지 않는다. venfit-deploy의 ExternalSecret grafana-admin이 읽는다.
+resource "random_password" "grafana_admin" {
+  length  = 32
+  special = false
+}
+
+resource "aws_secretsmanager_secret" "grafana_admin" {
+  tags        = { Component = "storage" }
+  name        = "${local.name}/grafana-admin"
+  description = "Grafana 관리자 계정(admin-user, admin-password)"
+}
+
+resource "aws_secretsmanager_secret_version" "grafana_admin" {
+  secret_id = aws_secretsmanager_secret.grafana_admin.id
+  secret_string = jsonencode({
+    "admin-user"     = "admin"
+    "admin-password" = random_password.grafana_admin.result
+  })
+}
+
 # ---------- 로그 ----------
 # 앱 로그는 CloudWatch가 아니라 클러스터 안 Loki(저장은 S3 loki 버킷)에 둔다(아키텍처 v2.0).
 # CloudWatch에는 AWS가 만드는 로그(VPC 흐름 로그, EKS 제어부, CloudTrail)만 쌓는다.
