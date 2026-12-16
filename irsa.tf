@@ -203,13 +203,9 @@ module "irsa_agent" {
   }
 }
 
-# ---------- 백엔드: SES 발송, SQS, S3 원문, 감사 로그 ----------
+# ---------- 백엔드: SQS, S3 원문, 감사 로그 ----------
+# 메일은 SES가 아니라 ERP 어댑터가 고객사 메일 서버로 보낸다(AWS 권한 필요 없음)
 data "aws_iam_policy_document" "backend" {
-  statement {
-    sid       = "SendMail"
-    actions   = ["ses:SendEmail", "ses:SendRawEmail"]
-    resources = ["*"]
-  }
   statement {
     sid       = "Events"
     actions   = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"]

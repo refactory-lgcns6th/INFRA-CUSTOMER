@@ -25,8 +25,6 @@ budget_emails = ["you@example.com"]
 # bedrock_model_ids = ["anthropic.claude-haiku-5-5"]                            # 상위 모델이 필요하면 "anthropic.claude-sonnet-5-5" 추가
 # bedrock_in_region_model_ids = []                                               # 국내 처리: ["anthropic.claude-sonnet-5"] (서울 호출 확인 뒤)
 
-# 메일 도메인
-# ses_domain = "venfit-a.example.com"
 
 # 비용
 # budget_limit_usd   = 200

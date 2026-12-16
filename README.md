@@ -18,10 +18,10 @@
 | `eks.tf` | EKS 1.35(VPC CNI 네트워크 정책 켬) + 관리형 노드 그룹(AL2023, Spot t3.large·t3a.large 3대) | 시연 주간만 온디맨드 |
 | `eks_addons.tf` | ALB 컨트롤러, External Secrets, EBS CSI + gp3 StorageClass, Argo CD(`argocd`), Jenkins(`cicd`) | `install_k8s_addons = true`일 때 |
 | `schedule.tf` | 평일 근무시간 스케줄: 노드 ASG 예약 조정, RDS·시연 EC2 시작·중지 | `enable_work_hours_schedule`(기본 true) |
-| `irsa.tf` | 파드별 IAM 역할: 에이전트(Bedrock Haiku 5.5만), 백엔드(SES·SQS·S3·감사 로그), 동기화(S3), Loki(S3), Grafana(CloudWatch 지표), 네임스페이스별 비밀 값 읽기, EBS CSI, Jenkins 푸시(ECR·SBOM) | 아래 "네임스페이스와 서비스 계정" |
+| `irsa.tf` | 파드별 IAM 역할: 에이전트(Bedrock Haiku 5.5만), 백엔드(SQS·S3·감사 로그), 동기화(S3), Loki(S3), Grafana(CloudWatch 지표), 네임스페이스별 비밀 값 읽기, EBS CSI, Jenkins 푸시(ECR·SBOM) | 아래 "네임스페이스와 서비스 계정" |
 | `rds.tf` | PostgreSQL 16(pgvector), db.t4g.small, 단일 AZ | 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
 | `s3.tf` | `documents`(첨부 파일·메일 원문), `mirror`(중앙 묶음 임시), `audit`(앱 감사 로그), `loki`(앱 로그), `sbom` | documents·audit·sbom은 버전 보관 |
-| `messaging.tf` | SQS(PR 등록 이벤트 + DLQ), SES(견적 메일) 도메인 | 로그인은 고객사 SSO, 시연은 Keycloak |
+| `messaging.tf` | SQS(PR 등록 이벤트 + DLQ) | 로그인은 고객사 SSO(시연 Keycloak), 메일은 고객사 메일 시스템(시연 EC2 메일 서버). Cognito·SES 없음 |
 | `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리(erp, central, web-search, slack), 예산 | `mirror` = 동기화 작업 |
 | `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할 | IAM 권한 없으면 버킷만 |
 
@@ -63,7 +63,7 @@
 
 | 네임스페이스 | 워크로드 | 서비스 계정 → AWS 권한 | 비밀 값(secret-reader) |
 |---|---|---|---|
-| `venfit-app` | 웹·백엔드, 동기화 작업, 이벤트 처리기, 스케줄러 | `backend`·`event-handler`·`scheduler` → SES, SQS, S3 documents, audit(쓰기만) / `mirror` → S3 mirror | `central`, RDS 관리자 비밀 값 |
+| `venfit-app` | 웹·백엔드, 동기화 작업, 이벤트 처리기, 스케줄러 | `backend`·`event-handler`·`scheduler` → SQS, S3 documents, audit(쓰기만) / `mirror` → S3 mirror | `central`, RDS 관리자 비밀 값 |
 | `venfit-erp` | ERP 어댑터 | 없음 | `erp` |
 | `venfit-agent` | 에이전트, Redis | `agent` → Bedrock | 없음 |
 | `venfit-crawl` | 웹 탐색 | 없음 | `web-search` |
@@ -253,7 +253,7 @@ PR마다 `terraform fmt`, `validate`, `tflint`가 돈다(AWS 접속 없음). pla
   | `rds` | RDS, DB 보안 그룹 |
   | `demo-onprem` | 시연용 VPC, EIP, EC2와 그 디스크 |
   | `storage` | S3(앱 버킷), ECR, Secrets Manager, gp3 볼륨(Jenkins) |
-  | `messaging` | SQS, SES |
+  | `messaging` | SQS |
   | `bedrock` | 애플리케이션 추론 프로필(모델별 Bedrock 호출 비용. 태그 `Model`로 모델 구분) |
   | `security` | CloudTrail과 그 S3·로그 그룹, GuardDuty, AWS Backup, VPC 흐름 로그 |
 
@@ -268,3 +268,4 @@ PR마다 `terraform fmt`, `validate`, `tflint`가 돈다(AWS 접속 없음). pla
 - `*.tfvars`, `backend.hcl`, `*.tfstate`는 커밋하지 않는다.
 - 비밀 값(ERP 키, 중앙 배포 API 키, 웹 검색 키)은 Secrets Manager에만 넣는다.
 - 에이전트는 ERP·메일·DB·웹을 직접 부르지 않는다. 권한은 백엔드 역할에만 준다.
+- 온프레미스(ERP·메일)로 가는 통신은 ERP 어댑터(`venfit-erp`)만 한다. 견적 메일도 ERP 어댑터가 고객사 메일 서버(SMTP)로 보낸다.
