@@ -203,13 +203,6 @@ variable "db_deletion_protection" {
   default = true
 }
 
-# ---------- 메일 ----------
-variable "ses_domain" {
-  description = "벤핏 메일함 도메인(예: venfit-a.example.com). 비우면 SES 도메인을 만들지 않음"
-  type        = string
-  default     = ""
-}
-
 # ---------- 비용 ----------
 variable "budget_limit_usd" {
   description = "월 예산. 실제 80%, 예측 100%에서 메일 알림"

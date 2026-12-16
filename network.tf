@@ -3,7 +3,7 @@
 # - 퍼블릭 서브넷: NAT 게이트웨이만
 # - DB 서브넷: RDS
 # - NAT 1개(단일 AZ, 비용) + S3 게이트웨이 엔드포인트(무료). 고가용성 테스트 때만 가용 영역 c에도 NAT
-# - 유료 인터페이스 엔드포인트는 두지 않는다. Bedrock·SQS·SES 등은 NAT를 거친다.
+# - 유료 인터페이스 엔드포인트는 두지 않는다. Bedrock·SQS 등은 NAT를 거친다.
 # - 온프레미스(ERP·SSO)는 가상 프라이빗 게이트웨이 + Site-to-Site VPN (vpn.tf)
 module "vpc" {
   source  = "terraform-aws-modules/vpc/aws"
