@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # 90. 지우기. 쿠버네티스가 만든 로드 밸런서·볼륨을 먼저 지우고(Ingress·PVC 삭제 후 대기) terraform destroy.
 # 순서를 틀리면 ALB·ENI·EBS가 남아 VPC·서브넷이 지워지지 않는다.
+# 맨 먼저 Backup 보관소 잠금을 확인한다. 잠금이 있으면 보관 기간(7일) 안 복구 지점을 지울 수 없어 destroy가 보관소에서 멈춘다.
+#   - governance(기본): 확인 질문 뒤 잠금 설정만 먼저 지운다(terraform destroy -target, DeleteBackupVaultLockConfiguration).
+#   - 되돌릴 수 없는 잠금(compliance, 잠금 날짜가 지남): 멈춘다. 누구도 풀 수 없다(README "지우기").
 #
 # envs/<환경>.tfvars에 지우기 값이 들어 있어야 한다(사전 점검 예시는 이미 들어 있다):
 #   db_deletion_protection = false, force_destroy_data = true, db_skip_final_snapshot = true(사전 점검)
@@ -19,6 +22,45 @@ if [ "$DRY_RUN" -eq 0 ]; then
   done
 fi
 confirm "환경 ${ENV_NAME}의 자원을 모두 지운다. 되돌릴 수 없다."
+
+run terraform init -input=false -reconfigure -backend-config="$BACKEND_FILE"
+
+log "0) Backup 보관소 잠금 확인·풀기"
+VAULT="${NAME_PREFIX}-vault"
+if [ "$DRY_RUN" -eq 1 ]; then
+  run aws backup describe-backup-vault --backup-vault-name "$VAULT" --query '[Locked, LockDate]' --output text
+  run terraform destroy -input=false -var-file="$VAR_FILE" -var install_k8s_addons=true -target='aws_backup_vault_lock_configuration.this[0]'
+else
+  lock=$(aws backup describe-backup-vault --backup-vault-name "$VAULT" --query '[Locked, LockDate]' --output text 2>/dev/null || true)
+  locked=$(cut -f1 <<< "$lock")
+  lock_date=$(cut -f2 <<< "$lock")
+  if [ -z "$lock" ]; then
+    log "보관소 ${VAULT}가 없다. 건너뛴다"
+  elif [ "$locked" != "True" ]; then
+    log "보관소 ${VAULT}에 잠금이 없다"
+  else
+    if [ -n "$lock_date" ] && [ "$lock_date" != "None" ] && "$PY" - "$lock_date" <<'PYEOF'
+import datetime, sys
+v = sys.argv[1]
+try:
+    t = datetime.datetime.fromtimestamp(float(v), datetime.timezone.utc)
+except ValueError:
+    t = datetime.datetime.fromisoformat(v.replace("Z", "+00:00"))
+sys.exit(0 if t <= datetime.datetime.now(datetime.timezone.utc) else 1)
+PYEOF
+    then
+      echo "보관소 ${VAULT}의 잠금은 ${lock_date}부터 바꿀 수 없다(compliance). 누구도 풀 수 없고, 복구 지점이 남아 있는 동안 보관소를 지울 수 없다." >&2
+      echo "README \"지우기\"를 본다. 사람이 판단한다(복구 지점 보관 기간이 끝날 때까지 기다리기 등)." >&2
+      exit 1
+    fi
+    log "보관소 ${VAULT}에 잠금이 있다(잠금 날짜 ${lock_date:-없음}, governance). 잠금 설정만 먼저 지운다"
+    confirm "Backup 보관소 잠금을 푼다. 이후 복구 지점을 지울 수 있게 된다."
+    terraform destroy -input=false -var-file="$VAR_FILE" -var install_k8s_addons=true -target='aws_backup_vault_lock_configuration.this[0]'
+    after=$(aws backup describe-backup-vault --backup-vault-name "$VAULT" --query Locked --output text 2>/dev/null)
+    [ "$after" != "True" ] || { echo "잠금이 아직 있다. 권한(backup:DeleteBackupVaultLockConfiguration)을 확인한다." >&2; exit 1; }
+    log "잠금을 풀었다"
+  fi
+fi
 
 CLUSTER=$(tf_out cluster_name)
 run aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
@@ -48,7 +90,6 @@ fi
 
 log "4) terraform destroy"
 t0=$(date +%s)
-run terraform init -input=false -reconfigure -backend-config="$BACKEND_FILE"
 run terraform destroy -input=false -var-file="$VAR_FILE" -var install_k8s_addons=true
 log "destroy 걸린 시간: $(( $(date +%s) - t0 ))초"
 if [ "$DRY_RUN" -eq 0 ]; then echo "| destroy 끝 | $(date '+%Y-%m-%d %H:%M:%S') | $(( $(date +%s) - t0 )) |" >> "${RESULTS_DIR}/apply-times.md"; fi
