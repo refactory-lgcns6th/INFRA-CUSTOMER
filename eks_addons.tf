@@ -95,11 +95,38 @@ resource "helm_release" "argocd" {
     name  = "server.service.type"
     value = "ClusterIP"
   }
+  # 운영 도구 우선순위(platform.tf). 노드가 모자라면 업무 파드에 자리를 내준다
+  set {
+    name  = "global.priorityClassName"
+    value = "venfit-platform"
+  }
+
+  depends_on = [kubernetes_priority_class_v1.this]
 }
 
 # ---------- Jenkins (CI) ----------
 # 컨트롤러만 상주하고(executor 0), 빌드 에이전트는 kubernetes 플러그인이 필요할 때 파드로 띄운다.
 # 에이전트 파드는 서비스 계정 cicd:jenkins-push 로 ECR에 푸시한다(irsa.tf).
+# - 동시 빌드는 1개(agent.containerCap = 1): 노드 메모리 보호
+# - 컨트롤러·에이전트 모두 PriorityClass venfit-platform
+# - 업무 파드(라벨 venfit.io/tier = business)가 있는 노드는 피한다(podAntiAffinity, 가능하면).
+#   업무 파드에 이 라벨을 다는 것은 앱 배포 설정(venfit-deploy) 몫이다(README "앱 팀에 전달할 것").
+# - 컨트롤러 볼륨(gp3 10Gi)은 처음 만든 영역에 묶인다. 컨트롤러는 그 영역 노드에만 뜬다.
+locals {
+  jenkins_avoid_business = {
+    podAntiAffinity = {
+      preferredDuringSchedulingIgnoredDuringExecution = [{
+        weight = 100
+        podAffinityTerm = {
+          topologyKey       = "kubernetes.io/hostname"
+          labelSelector     = { matchLabels = { "venfit.io/tier" = "business" } }
+          namespaceSelector = {}
+        }
+      }]
+    }
+  }
+}
+
 resource "helm_release" "jenkins" {
   count            = var.install_k8s_addons ? 1 : 0
   name             = "jenkins"
@@ -107,7 +134,24 @@ resource "helm_release" "jenkins" {
   create_namespace = true
   repository       = "https://charts.jenkins.io"
   chart            = "jenkins"
-  version          = "5.15.11" # Jenkins 2.580.3
+  version          = "5.15.15" # Jenkins 2.580.3
+
+  values = [yamlencode({
+    controller = {
+      priorityClassName = "venfit-platform"
+      affinity          = local.jenkins_avoid_business
+    }
+    agent = {
+      containerCap      = 1
+      yamlMergeStrategy = "merge"
+      yamlTemplate = yamlencode({
+        spec = {
+          priorityClassName = "venfit-platform"
+          affinity          = local.jenkins_avoid_business
+        }
+      })
+    }
+  })]
 
   set {
     name  = "controller.serviceType"
@@ -137,4 +181,6 @@ resource "helm_release" "jenkins" {
     name  = "serviceAccountAgent.annotations.eks\\.amazonaws\\.com/role-arn"
     value = module.irsa_jenkins_push.iam_role_arn
   }
+
+  depends_on = [kubernetes_priority_class_v1.this]
 }
