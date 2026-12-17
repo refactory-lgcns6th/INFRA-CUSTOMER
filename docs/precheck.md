@@ -31,7 +31,7 @@
 | 4 | 네트워크 | VPN 터널 2개 UP, 시연 EC2 → 내부 ALB, ERP 어댑터 → 시연 ERP, SSM 포트 포워딩 |
 | 5 | 배포 경로 | Jenkins가 뜨고, 시험 작업이 IRSA로 ECR에 이미지를 푸시하고, Argo CD가 그 이미지로 테스트 앱 배포 |
 | 6 | 운영 | 스케줄(노드 0↔6, RDS·시연 EC2 중지·시작) 수동 실행, CloudTrail 기록, 예산 알림 |
-| 7 | 장애 전환(시간이 남으면) | 노드 하나 종료, RDS 강제 전환 후 서비스 유지 |
+| 7 | 중앙 연결(15:00, 중앙을 함께 띄운 채) | 고객사 파드 → 중앙 배포 API: manifest 받기, KMS 공개 키로 서명 확인, 신호 1건 202 |
 | 8 | 정리 | `terraform destroy` 후 콘솔에 NAT·EIP·EBS·로드 밸런서·VPN·RDS 스냅샷·로그 그룹이 남지 않음 |
 
 ## 권한 목록 뽑기
@@ -55,10 +55,33 @@
 | 09:00 | `make precheck-preflight` | 자격 증명, 리전, vCPU·EIP·VPC 한도, a·b·c t3.large, Bedrock 프로필, CLI 버전(조회만) | |
 | 09:15 | `make precheck-bootstrap` | state 버킷, `backend.precheck.hcl` | |
 | 09:30 | `make precheck-apply` | 1차(클러스터) → 2차(애드온) → 다시 plan(변경 0). 약 1시간. 시각은 `precheck-results/precheck/apply-times.md` | 1 |
-| 11:00 | `make precheck-verify` | 노드·애드온, IRSA·Bedrock, VPN·ALB·ERP, ECR 푸시·Argo CD, CloudTrail·예산, 스케줄 수동(30분 넘게) | 2~6 |
-| 14:00 | `make precheck-failover` | a 영역 노드 비우기, RDS 강제 전환, 응답 확인, 되돌리기 | 7 |
-| 16:00 | `ACCESS_ANALYZER_ROLE=<역할 ARN> make precheck-permissions` | CloudTrail로 실제 쓴 권한 뽑기(트레일을 지우기 전에) | |
-| 17:00 | `make precheck-destroy` → `make precheck-leftovers` | 로드 밸런서·볼륨 먼저, `terraform destroy`, 남은 유료 자원 찾기 | 8 |
+| 10:40 | `make precheck-verify` | 노드·애드온, IRSA·Bedrock, VPN·ALB·ERP, ECR 푸시·Argo CD, CloudTrail·예산, 스케줄 수동(30분 넘게) | 2~6 |
+| 13:00 | (INFRA-CENTRAL) `make precheck-preflight` → `bootstrap` → `apply` → `verify` | 중앙을 **같은 계정**에 만들고 확인. 고객사는 그대로 둔다. 중앙 `docs/precheck.md` | |
+| 15:00 | `LINK_ENV=<중앙 레포>/precheck-results/precheck/link.env make precheck-link` | 둘을 함께 띄운 채 연결 시험: 고객사 파드에서 중앙 배포 API 호출 → manifest 받기 → KMS 공개 키로 서명 확인, 신호 1건 POST | 7 |
+| 16:00 | 두 레포 `make precheck-permissions` | CloudTrail로 실제 쓴 권한 뽑기(트레일을 지우기 전에). 고객사: `ACCESS_ANALYZER_ROLE=<역할 ARN>`. 중앙: 고객사 트레일을 `TRAIL_ARN=$(terraform output -raw cloudtrail_arn)`으로 넘긴다 | |
+| 17:00 | 두 레포 `make precheck-destroy` → `make precheck-leftovers` | 둘 다 지운다. 고객사: 로드 밸런서·볼륨 먼저, `terraform destroy`. 중앙: `terraform destroy`(서명 KMS 키는 7일 삭제 대기). 남은 유료 자원 찾기 | 8 |
+
+장애 전환(`make precheck-failover`)은 12/22에 하지 않는다. 1/12~1/16 교육용 계정에서 `ENV=edu`로 한다([runbook.md](runbook.md) 5).
+
+### 연결 시험(`50_link.sh`)
+
+두 레포는 서로의 코드·state를 참조하지 않는다. 중앙 값은 **실행할 때** 입력한다.
+
+| 입력(환경 변수) | 값 | 어디서 |
+|---|---|---|
+| `CENTRAL_API_URL` | 중앙 배포 API 주소(https) | 중앙 `terraform output -raw distribution_api_url` |
+| `CENTRAL_CUSTOMER_ID` | 고객사 ID | 중앙 30_verify가 등록한 시험 고객사(`precheck-customer-a`) |
+| `CENTRAL_CUSTOMER_KEY` | 고객사 키 | 중앙 30_verify가 만든 시험 키. 비우면 화면에 보이지 않게 묻는다 |
+| `CENTRAL_PUBLIC_KEY_PEM` | 서명 공개 키 PEM 파일 경로 | 중앙 30_verify가 만든 `bundle-signing.pem` |
+| `LINK_ENV` (선택) | 위 네 값을 담은 파일 | 중앙 `precheck-results/precheck/link.env`(`KEY=값` 줄만 읽는다, 실행하지 않는다) |
+
+1. 네 값을 비밀 값 `venfit-customer-a/central`에 넣고(`api_url`, `customer_id`, `customer_key`, `public_key_pem`), ExternalSecret `precheck-central`을 바로 동기화한다.
+2. `venfit-app`에 파드 `precheck-link`(python 3.13.18-alpine, root 아님, 읽기 전용, 표준 라이브러리만)를 띄운다. 코드는 `precheck/link/link_test.py`를 ConfigMap으로 넣는다.
+3. 파드가 확인하는 것: 키 없이 부르면 401 → 고객사 키로 `GET /manifest` → S3 서명 URL로 `manifest.json` 받기 → 공개 키로 ECDSA P-256 서명 확인(payload 한 바이트를 바꾸면 실패해야 통과) → 금지 필드(`unit_price`)가 섞인 신호는 400 → 다섯 필드 신호 1건 202.
+4. 결과는 `precheck-results/precheck/link.md`, 파드 출력은 `link.txt`. 끝나면 파드와 ConfigMap을 지운다.
+
+- 사전 점검 클러스터에는 venfit-deploy의 NetworkPolicy를 적용하지 않는다(파드 → NAT → 인터넷이 열려 있다). 1/12 뒤 정책을 적용하면 `venfit-app` 동기화 파드의 바깥 HTTPS 허용을 같은 방식으로 확인한다.
+- 검증기는 CI에서 openssl로 만든 서명으로 시험한다(`precheck` 작업).
 
 명령 앞에 `AWS_PROFILE=<프로필>`을 붙인다(예: `AWS_PROFILE=precheck make precheck-apply`). 1/12 교육용 계정도 같은 명령에 `ENV=edu`를 붙여 쓴다(9 "정리"는 1/23).
 결과 표는 `precheck-results/precheck/*.md`에 남는다(계정 ID가 들어가므로 커밋하지 않는다).
