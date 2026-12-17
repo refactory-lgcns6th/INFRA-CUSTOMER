@@ -6,7 +6,7 @@ locals {
 
 resource "aws_ecr_repository" "app" {
   for_each             = toset(local.app_images)
-  tags                 = { Component = "storage" }
+  tags                 = { Component = "ci" } # CI가 올리는 이미지 저장소
   name                 = "${local.name}/${each.key}"
   image_tag_mutability = "IMMUTABLE"
 
@@ -79,6 +79,7 @@ resource "aws_secretsmanager_secret_version" "grafana_admin" {
 # CloudWatch에는 AWS가 만드는 로그(VPC 흐름 로그, EKS 제어부, CloudTrail)만 쌓는다.
 
 # ---------- 예산 ----------
+# 신청서 v15(239.30 USD)가 1/12~1/22 전체 사용 기간 금액이라 한 달 예산을 240으로 둔다.
 resource "aws_budgets_budget" "monthly" {
   name         = "${local.name}-monthly"
   budget_type  = "COST"

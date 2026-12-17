@@ -241,9 +241,9 @@ variable "db_deletion_protection" {
 
 # ---------- 비용 ----------
 variable "budget_limit_usd" {
-  description = "월 예산. 실제 80%, 예측 100%에서 메일 알림"
+  description = "월 예산(USD). 실제 80%, 예측 100%에서 메일 알림. 근거: 사용 신청서 v15 239.30 USD(1/12~1/22). 사전 점검 계정은 10"
   type        = number
-  default     = 250
+  default     = 240
 }
 
 variable "budget_emails" {

@@ -34,5 +34,5 @@ budget_emails = ["you@example.com"]
 
 
 # 비용
-# budget_limit_usd   = 250
+# budget_limit_usd   = 240   # 신청서 v15 239.30 USD
 # log_retention_days = 30

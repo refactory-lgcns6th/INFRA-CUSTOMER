@@ -15,8 +15,9 @@ locals {
 
 resource "aws_s3_bucket" "this" {
   for_each = local.buckets
-  tags     = { Component = "storage" }
-  bucket   = each.value
+  # sbom은 CI 산출물이라 ci로 따로 잰다
+  tags   = { Component = each.key == "sbom" ? "ci" : "storage" }
+  bucket = each.value
 }
 
 resource "aws_s3_bucket_public_access_block" "this" {
