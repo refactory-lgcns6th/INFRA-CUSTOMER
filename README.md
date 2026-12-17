@@ -112,16 +112,22 @@
 ## LLM (Bedrock, 아키텍처 v2.0)
 
 - 기본 모델은 **Claude Haiku 5.5**. 판단이 어려운 단계(예: 판정이 애매할 때)에서만 상위 모델로 올린다. "단계 → 모델" 표와 올리는 조건은 에이전트 앱 설정에 둔다. 모델을 바꿀 때 코드는 고치지 않는다.
-- 에이전트 역할만 Bedrock을 부를 수 있고, 아래 변수에 넣은 모델만 IAM에서 허용한다.
+- 에이전트 역할만 Bedrock을 부를 수 있고, 아래 변수에 넣은 모델만 IAM에서 허용한다(허용 안 한 모델은 거부).
 
 | 변수 | 무엇 | 기본 |
 |---|---|---|
-| `bedrock_model_ids` | Global 교차 리전 추론으로 부를 모델. 상위 모델(예: `anthropic.claude-sonnet-5-5`)은 여기에 더한다 | `["anthropic.claude-haiku-5-5"]` |
-| `bedrock_in_region_model_ids` | 서울 리전 안에서 처리할 모델(국내 처리 정책). 예: `anthropic.claude-sonnet-5`, `anthropic.claude-opus-5` | `[]` |
+| `bedrock_inference_mode` | `global`: Global 교차 리전 추론 프로필로 부른다. `regional`: 서울 리전 안에서만 처리한다(국내 처리, 기능명세서 SYS-12) | `"global"` |
+| `bedrock_model_ids` | 부를 모델. 상위 모델(예: `anthropic.claude-sonnet-5-5`)은 여기에 더한다 | `["anthropic.claude-haiku-5-5"]` |
+| `bedrock_fallback_model_ids` | 장애 때 쓸 대체 모델(기능명세서 SYS-10). 미리 검증한 모델만 넣는다. 허용 목록에 합쳐진다 | `[]` |
 | `enable_bedrock_app_profiles` | 모델마다 애플리케이션 추론 프로필(태그 `Component = bedrock`, `Model = <ID>`) | `true` |
 
-- **리전:** 서울에서 Haiku 5.5와 Sonnet 5.5는 Global 프로필(`global.anthropic.claude-haiku-5-5` 등)로만 부를 수 있어서 요청이 해외 리전에서 처리될 수 있다. 호출은 고객사 계정 안에서 하고, Bedrock은 입력을 저장하거나 학습에 쓰지 않는다.
-- **국내 처리가 필요하면:** `bedrock_model_ids = []`, `bedrock_in_region_model_ids = ["anthropic.claude-sonnet-5"]`처럼 바꾼다. AWS 모델 카드의 서울 지원 표에는 Sonnet 5·Opus 5가 리전 안 지원으로 나오지만 같은 카드의 엔드포인트 표는 "N/A"라서, **계정 연결 뒤 서울에서 실제 호출이 되는지 먼저 확인한다.**
+- **`global`(기본):** 서울에서 Haiku 5.5는 Global 프로필(`global.anthropic.claude-haiku-5-5`)로만 부를 수 있어 요청이 해외 리전에서 처리될 수 있다(AWS 모델 카드: 서울 In-Region·Geo 미지원, Global 지원, 2026-12-17 확인). 호출은 고객사 계정 안에서 하고, Bedrock은 입력을 저장하거나 학습에 쓰지 않는다.
+- **`regional`(국내 처리):** 서울 리전 안 기반 모델 ARN만 허용하고 다른 리전으로 나가는 프로필은 허용하지 않는다.
+  - **Haiku 5.5는 서울 리전 안 호출이 안 된다.** `regional`로 바꾸면 `bedrock_model_ids`도 서울 리전 안 호출을 지원하는 모델로 바꿔야 한다.
+  - AWS 모델별 리전 표에 서울 리전 안 지원으로 나오는 Claude 모델은 Sonnet 5·Opus 5뿐이다. 그런데 같은 모델 카드의 엔드포인트 표는 "N/A"라 **계정에서 실제 호출로 먼저 확인한다**(사전 점검 `30_verify.sh`).
+  - 예: `bedrock_inference_mode = "regional"`, `bedrock_model_ids = ["anthropic.claude-sonnet-5"]`
+- **대체 모델:** 같은 모드로 부를 수 있는 모델만 넣는다(global이면 global 프로필이 있는 모델).
+- 애플리케이션 추론 프로필을 만드는 권한(`bedrock:CreateInferenceProfile`, `bedrock:TagResource`)은 인프라 apply 역할(bootstrap, AdministratorAccess)에 들어 있다. 교육용 계정에서 apply 하는 사람의 권한이 좁으면 `docs/required-permissions.md`에 적어 요청한다.
 - **비용 구분:** 앱은 모델 ID 대신 `terraform output bedrock_app_profile_arns`의 ARN을 `modelId`로 넘긴다. 그래야 Cost Explorer에서 모델별 비용이 태그로 나뉜다. 상위 모델은 앱의 호출 비율 상한과 예산 경보로 관리한다.
 - **확인 필요:** Global 프로필을 복사한 애플리케이션 추론 프로필을 부를 때 필요한 IAM 예시가 AWS 문서에 없다. 지금은 프로필 ARN과 기반 모델(프로필 조건)을 함께 허용했다. 계정 연결 뒤 실제 호출로 확인한다.
 - 모델 실험은 로컬에서 하고, AWS에서는 통합 테스트·시연·비용 측정만 한다. Bedrock 콘솔에서 쓸 모델의 사용 신청(Model access)을 먼저 한다.
@@ -273,6 +279,10 @@ EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
 - 웹·백엔드·에이전트는 `topology.kubernetes.io/zone` 기준 `topologySpreadConstraints`로 영역에 나눈다(영역 하나가 멈춰도 남게).
 - Jenkins는 업무 서비스와 다른 노드에 뜨게 한다(podAntiAffinity).
 - Redis는 클러스터 안 파드 1개, 영구 저장 없음.
+- **LLM 공급자는 설정 하나로 바꾼다**(예: `LLM_PROVIDER=anthropic|bedrock`).
+  - 노트북 E2E: 팀의 Claude API 키(Anthropic API). 키는 노트북 `.env`에만 두고 커밋하지 않는다. Terraform·Secrets Manager·EKS에는 넣지 않는다.
+  - AWS(EKS): Bedrock만 쓴다. 모델은 `terraform output bedrock_app_profile_arns`의 ARN으로 부른다. API 키를 쓰지 않는다.
+  - 노트북 E2E에는 가상 고객사 데이터만 쓴다. 실제 고객사 데이터는 Bedrock(고객사 계정) 밖으로 나가지 않는다.
 
 ### 스케줄러 IAM 역할을 만들 수 없을 때
 

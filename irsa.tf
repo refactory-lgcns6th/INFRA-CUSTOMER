@@ -100,17 +100,17 @@ module "irsa_secret_reader" {
 }
 
 # ---------- 에이전트 서비스: Bedrock 호출 ----------
-# 모델 구성은 bedrock.tf. 에이전트 역할만 Bedrock을 부를 수 있다.
-# Global 모델은 AWS 문서의 Global cross-Region inference IAM 예시(3단계)를 따른다:
+# 모델 구성은 bedrock.tf. 에이전트 역할만 Bedrock을 부를 수 있고, 허용 목록(기본·상위·대체 모델) 밖은 거부된다.
+# global: AWS 문서의 Global cross-Region inference IAM 예시(3단계)를 따른다.
 #   1) 이 리전의 global 추론 프로필
 #   2) 이 리전의 기반 모델 (그 프로필을 거칠 때만)
 #   3) 리전 없는 기반 모델 ARN (그 프로필을 거칠 때만, RequestedRegion = unspecified)
-# 서울 리전 안 모델(국내 처리)은 이 리전의 기반 모델만 허용한다.
-# 애플리케이션 추론 프로필(비용 구분용)은 그 ARN을 허용하고, 1)~3)의 프로필 조건에도 넣는다(bedrock.tf 주석 참고).
+# regional: 이 리전(서울)의 기반 모델만 허용한다. 다른 리전으로 나가는 프로필은 허용하지 않는다.
+# 애플리케이션 추론 프로필(비용 구분용)은 그 ARN을 허용하고, global이면 1)~3)의 프로필 조건에도 넣는다.
 # Converse·ConverseStream API도 InvokeModel·InvokeModelWithResponseStream 권한으로 확인한다.
 data "aws_iam_policy_document" "agent" {
   dynamic "statement" {
-    for_each = length(var.bedrock_model_ids) > 0 ? [1] : []
+    for_each = local.bedrock_global ? [1] : []
     content {
       sid       = "GlobalInferenceProfile"
       actions   = local.bedrock_actions
@@ -124,11 +124,11 @@ data "aws_iam_policy_document" "agent" {
   }
 
   dynamic "statement" {
-    for_each = length(var.bedrock_model_ids) > 0 ? [1] : []
+    for_each = local.bedrock_global ? [1] : []
     content {
       sid       = "InRegionModelViaGlobalProfile"
       actions   = local.bedrock_actions
-      resources = [for id in var.bedrock_model_ids : "arn:aws:bedrock:${var.region}::foundation-model/${id}"]
+      resources = [for id in local.bedrock_allowed_ids : "arn:aws:bedrock:${var.region}::foundation-model/${id}"]
       condition {
         test     = "StringEquals"
         variable = "aws:RequestedRegion"
@@ -143,11 +143,11 @@ data "aws_iam_policy_document" "agent" {
   }
 
   dynamic "statement" {
-    for_each = length(var.bedrock_model_ids) > 0 ? [1] : []
+    for_each = local.bedrock_global ? [1] : []
     content {
       sid       = "GlobalModelViaProfile"
       actions   = local.bedrock_actions
-      resources = [for id in var.bedrock_model_ids : "arn:aws:bedrock:::foundation-model/${id}"]
+      resources = [for id in local.bedrock_allowed_ids : "arn:aws:bedrock:::foundation-model/${id}"]
       condition {
         test     = "StringEquals"
         variable = "aws:RequestedRegion"
@@ -162,11 +162,11 @@ data "aws_iam_policy_document" "agent" {
   }
 
   dynamic "statement" {
-    for_each = length(var.bedrock_in_region_model_ids) > 0 ? [1] : []
+    for_each = local.bedrock_global ? [] : [1]
     content {
-      sid       = "InRegionOnlyModel"
+      sid       = "RegionalModelOnly"
       actions   = local.bedrock_actions
-      resources = [for id in var.bedrock_in_region_model_ids : "arn:aws:bedrock:${var.region}::foundation-model/${id}"]
+      resources = values(local.bedrock_regional_models)
       condition {
         test     = "StringEquals"
         variable = "aws:RequestedRegion"
@@ -176,7 +176,7 @@ data "aws_iam_policy_document" "agent" {
   }
 
   dynamic "statement" {
-    for_each = length(local.bedrock_app_profile_arns) > 0 ? [1] : []
+    for_each = var.enable_bedrock_app_profiles ? [1] : []
     content {
       sid       = "ApplicationInferenceProfiles"
       actions   = local.bedrock_actions
@@ -196,8 +196,8 @@ resource "aws_iam_policy" "agent" {
 
   lifecycle {
     precondition {
-      condition     = length(var.bedrock_model_ids) + length(var.bedrock_in_region_model_ids) > 0
-      error_message = "bedrock_model_ids 또는 bedrock_in_region_model_ids에 모델이 하나 이상 있어야 한다."
+      condition     = length(var.bedrock_model_ids) > 0
+      error_message = "bedrock_model_ids에 모델이 하나 이상 있어야 한다."
     }
   }
 }

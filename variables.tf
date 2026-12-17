@@ -183,14 +183,25 @@ variable "install_k8s_addons" {
 }
 
 # ---------- LLM ----------
+variable "bedrock_inference_mode" {
+  description = "global: Global 교차 리전 추론 프로필(global.<ID>)로 부른다(요청이 해외 리전에서 처리될 수 있음). regional: 서울 리전 안에서만 처리한다(국내 처리가 필요한 고객사, 기능명세서 SYS-12). regional이면 서울 리전 안 호출을 지원하는 모델만 넣는다(README)"
+  type        = string
+  default     = "global"
+
+  validation {
+    condition     = contains(["global", "regional"], var.bedrock_inference_mode)
+    error_message = "global 또는 regional만 쓸 수 있다."
+  }
+}
+
 variable "bedrock_model_ids" {
-  description = "에이전트가 Global 교차 리전 추론(global.<ID>)으로 부를 모델. 기본은 Haiku 5.5만. 상위 모델(예: anthropic.claude-sonnet-5-5)이 필요하면 여기에 더한다. 요청이 해외 리전에서 처리될 수 있다"
+  description = "에이전트가 부를 모델. 기본은 Haiku 5.5만. 상위 모델(예: anthropic.claude-sonnet-5-5)은 여기에 더한다(호출 비율 상한은 앱 설정)"
   type        = list(string)
   default     = ["anthropic.claude-haiku-5-5"]
 }
 
-variable "bedrock_in_region_model_ids" {
-  description = "서울 리전 안에서 처리할 모델(국내 처리 정책용, 예: anthropic.claude-sonnet-5, anthropic.claude-opus-5). 기본은 비어 있다. 쓰기 전에 서울 리전 안 호출이 되는지 확인한다(README)"
+variable "bedrock_fallback_model_ids" {
+  description = "장애 때 쓸 대체 모델. 미리 검증한 모델만 넣는다(기능명세서 SYS-10). 허용 목록에 합쳐진다"
   type        = list(string)
   default     = []
 }

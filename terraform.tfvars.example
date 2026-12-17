@@ -27,9 +27,10 @@ budget_emails = ["you@example.com"]
 # 시연 ERP 버전(test-repo 커밋). 바꾸면 시연 EC2를 새로 만든다
 # demo_erp_git_ref = "4c837412f7111b4b2baf832c7b11710a8374a1b5"
 
-# 에이전트가 부를 Bedrock 모델 (서울은 global 추론 프로필로 호출)
-# bedrock_model_ids = ["anthropic.claude-haiku-5-5"]                            # 상위 모델이 필요하면 "anthropic.claude-sonnet-5-5" 추가
-# bedrock_in_region_model_ids = []                                               # 국내 처리: ["anthropic.claude-sonnet-5"] (서울 호출 확인 뒤)
+# 에이전트가 부를 Bedrock 모델
+# bedrock_inference_mode     = "global"                         # 국내 처리가 필요하면 "regional"(서울 리전 안 호출을 지원하는 모델만, README)
+# bedrock_model_ids          = ["anthropic.claude-haiku-5-5"]   # 상위 모델이 필요하면 "anthropic.claude-sonnet-5-5" 추가
+# bedrock_fallback_model_ids = []                               # 장애 때 쓸 대체 모델(미리 검증한 것만)
 
 
 # 비용
