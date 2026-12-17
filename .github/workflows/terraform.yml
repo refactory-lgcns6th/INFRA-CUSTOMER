@@ -58,6 +58,20 @@ jobs:
         run: shellcheck --version && shellcheck -x -P scripts/precheck scripts/precheck/*.sh
       - name: dry-run
         run: make precheck-dry-run ENV=precheck && make precheck-dry-run ENV=edu
+      - name: link verifier self-test (openssl로 만든 P-256 서명)
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/ec" && mkdir -p "$d" && cd "$d"
+          openssl ecparam -name prime256v1 -genkey -noout -out k.pem
+          openssl ec -in k.pem -pubout -out pub.pem
+          V="$GITHUB_WORKSPACE/precheck/link/link_test.py"
+          for i in 1 2 3 4 5; do
+            printf '{"version":%s,"files":[]}' "$i" > m
+            openssl dgst -sha256 -sign k.pem -out s m
+            python3 "$V" verify pub.pem m s
+            printf '{"version":%s,"files":[1]}' "$i" > bad
+            if python3 "$V" verify pub.pem bad s; then echo "바꾼 원문이 통과했다"; exit 1; fi
+          done
       - name: install kubeconform
         run: |
           set -euo pipefail

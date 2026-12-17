@@ -6,7 +6,7 @@ ENV ?= precheck
 S := scripts/precheck
 ARGS := --env $(ENV) $(if $(DRY_RUN),--dry-run,)
 
-.PHONY: precheck-preflight precheck-bootstrap precheck-apply precheck-verify precheck-failover \
+.PHONY: precheck-preflight precheck-bootstrap precheck-apply precheck-verify precheck-failover precheck-link \
         precheck-permissions precheck-destroy precheck-leftovers precheck-dry-run
 
 precheck-preflight:   ; bash $(S)/00_preflight.sh $(ARGS)
@@ -14,6 +14,7 @@ precheck-bootstrap:   ; bash $(S)/10_bootstrap.sh $(ARGS)
 precheck-apply:       ; bash $(S)/20_apply.sh $(ARGS)
 precheck-verify:      ; bash $(S)/30_verify.sh $(ARGS)
 precheck-failover:    ; bash $(S)/40_failover.sh $(ARGS)
+precheck-link:        ; bash $(S)/50_link.sh $(ARGS)
 precheck-permissions: ; bash $(S)/80_permissions.sh $(ARGS)
 precheck-destroy:     ; bash $(S)/90_destroy.sh $(ARGS)
 precheck-leftovers:   ; bash $(S)/99_leftovers.sh $(ARGS)

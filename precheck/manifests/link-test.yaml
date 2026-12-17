@@ -1,0 +1,47 @@
+# 고객사 파드 → 중앙 배포 API 연결 시험(50_link.sh). 값은 Secret precheck-central(ExternalSecret)에서 환경 변수로 받는다.
+# 시험 코드는 ConfigMap precheck-link(precheck/link/link_test.py)로 넣는다. 표준 라이브러리만 쓴다.
+# 표시: API_401_OK, MANIFEST_OK, SIG_OK, TAMPER_REJECT_OK, SIGNAL_REJECT_OK, SIGNAL_202_OK
+apiVersion: v1
+kind: Pod
+metadata:
+  name: precheck-link
+  namespace: venfit-app
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  volumes:
+    - name: code
+      configMap:
+        name: precheck-link
+    - name: tmp
+      emptyDir: {}
+  containers:
+    - name: link
+      image: public.ecr.aws/docker/library/python:3.13.18-alpine
+      command: ["python3", "/code/link_test.py"]
+      envFrom:
+        - secretRef:
+            name: precheck-central
+      env:
+        - name: HOME
+          value: /tmp
+        - name: PYTHONDONTWRITEBYTECODE
+          value: "1"
+      volumeMounts:
+        - name: code
+          mountPath: /code
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {cpu: 500m, memory: 128Mi}
