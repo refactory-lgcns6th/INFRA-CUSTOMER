@@ -23,6 +23,7 @@
 ## 결과에 나오지 않아 손으로 더하는 권한
 
 - `iam:PassRole`(Access Analyzer 생성 정책에 들어가지 않는다)
+- `backup:DeleteBackupVaultLockConfiguration`(1/23 삭제 때 `90_destroy.sh`가 보관소 잠금을 푼다. 사전 점검은 잠금을 꺼서 기록에 나오지 않는다)
 - S3 객체 단위 동작(트레일이 관리 이벤트만 기록한다)
 
 ## 확인 필요
