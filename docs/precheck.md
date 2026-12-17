@@ -15,7 +15,7 @@
   | `force_destroy_data` | true | false(1/23 삭제 직전에 true) | S3 객체·ECR 이미지·Backup 복구 지점이 남아도 destroy |
   | `db_deletion_protection` | false | true(1/23 삭제 직전에 false) | RDS를 지울 수 있게 |
   | `db_skip_final_snapshot` | true | false | 마지막 스냅샷이 남으면 요금과 이름 충돌 |
-  | `enable_backup_vault_lock` | false | true | 잠금이 있으면 보관 기간(7일) 안에는 복구 지점을 못 지운다 |
+  | `enable_backup_vault_lock` | false | true(`backup_vault_lock_mode = "governance"`) | 잠금이 있으면 보관 기간(7일) 안에는 복구 지점을 못 지운다. compliance 모드는 1/23에 보관소를 못 지워 쓰지 않는다 |
   | `enable_guardduty` | false | true(계정 허용 시) | |
   | `budget_limit_usd` | 10 | 240 | |
 
@@ -38,10 +38,14 @@
 
 점검이 끝나면 IAM Access Analyzer의 정책 생성 기능으로 CloudTrail 기록에서 실제로 쓴 권한을 뽑는다.
 
-- apply 한 사람(IAM 사용자 또는 역할)의 ARN, 점검 시작 시각, 이 레포가 만든 트레일(`venfit-customer-a-trail`)을 넣는다.
-- Access Analyzer가 트레일을 읽을 서비스 역할이 필요하다(신뢰 주체 `access-analyzer.amazonaws.com`, 권한 `cloudtrail:GetTrail`, `iam:GenerateServiceLastAccessedDetails`, `iam:GetServiceLastAccessedDetails`, 트레일 버킷 `s3:GetObject`·`s3:ListBucket`). 콘솔에서 처음 생성할 때 만들 수 있다.
+- **추적과 Access Analyzer 역할은 `10_bootstrap.sh`가 맨 먼저 만든다**(bootstrap `create_precheck_trail = true`, 사전 점검만). 추적 `venfit-customer-a-precheck-trail`(모든 리전·글로벌 서비스 관리 이벤트, S3 `venfit-customer-a-precheck-trail-<계정 ID>`), 역할 `service-role/AccessAnalyzerMonitorServiceRole_venfit-customer-a`. 그래서 state 버킷·본체 apply 전 작업까지 기록된다.
+- 역할 권한은 IAM 사용 설명서 예시와 같다: 신뢰 주체 `access-analyzer.amazonaws.com`, `cloudtrail:GetTrail`, `iam:GenerateServiceLastAccessedDetails`, `iam:GetServiceLastAccessedDetails`, 추적 버킷 `s3:GetObject`·`s3:ListBucket`.
+- `80_permissions.sh`는 값을 따로 받지 않는다. 추적·역할은 bootstrap 출력, 시작 시각은 `apply-times.md` 첫 줄(추적을 만든 시각), 주체는 지금 자격 증명.
+- **destroy 뒤 `99_leftovers.sh`가 지운다**(bootstrap을 `create_precheck_trail = false`로 다시 apply, 추적 버킷은 로그와 함께 지움). 그래서 권한 목록은 반드시 그 전(16:00)에 뽑는다.
+- 본체 트레일(`venfit-customer-a-trail`)은 본체 apply 뒤에 생겨 그 전 작업이 빠지므로 사전 점검에서는 쓰지 않는다. 교육용 계정(`ENV=edu`)은 본체 트레일과 `ACCESS_ANALYZER_ROLE`(직접 준비한 역할)을 쓴다.
+- 두 레포를 **같은 IAM 사용자**로 돌리면 시간이 겹치는 동안 서로의 동작이 두 초안에 섞인다. 초안을 서비스별로 보고 이 레포 것만 옮긴다(고객사: eks, ec2, elasticloadbalancing, bedrock 등 / 중앙: ecs, lambda, kms, scheduler 등). 깔끔하게 나누려면 레포마다 다른 IAM 사용자(프로필)로 돌린다.
+- 비용: 같은 계정에 추적이 여러 개(고객사 본체, 고객사·중앙 사전 점검)라 두 번째부터는 관리 이벤트가 유료다(10만 건당 요금, 당일 요금 페이지 확인). 하루 사용량이라 1~2 USD 안쪽으로 본다.
 - 한계: `iam:PassRole`과 S3 객체 단위 동작(데이터 이벤트)은 결과에 나오지 않는다. 손으로 더한다.
-- **트레일이 destroy로 지워지기 전에** 뽑는다(destroy 전 16:00).
 - 결과는 [required-permissions.md](required-permissions.md)에 정리한다.
 
 ## 당일 순서 (12/22 화)
@@ -53,13 +57,13 @@
 |---|---|---|---|
 | 전날까지 | 아래 "미리 할 일" | 한도·모델 사용 신청, CLI 설치, 프로필 등록 | |
 | 09:00 | `make precheck-preflight` | 자격 증명, 리전, vCPU·EIP·VPC 한도, a·b·c t3.large, Bedrock 프로필, CLI 버전(조회만) | |
-| 09:15 | `make precheck-bootstrap` | state 버킷, `backend.precheck.hcl` | |
+| 09:15 | `make precheck-bootstrap` | **사전 점검 추적·Access Analyzer 역할 먼저**, 그다음 state 버킷, `backend.precheck.hcl` | |
 | 09:30 | `make precheck-apply` | 1차(클러스터) → 2차(애드온) → 다시 plan(변경 0). 약 1시간. 시각은 `precheck-results/precheck/apply-times.md` | 1 |
 | 10:40 | `make precheck-verify` | 노드·애드온, IRSA·Bedrock, VPN·ALB·ERP, ECR 푸시·Argo CD, CloudTrail·예산, 스케줄 수동(30분 넘게) | 2~6 |
 | 13:00 | (INFRA-CENTRAL) `make precheck-preflight` → `bootstrap` → `apply` → `verify` | 중앙을 **같은 계정**에 만들고 확인. 고객사는 그대로 둔다. 중앙 `docs/precheck.md` | |
 | 15:00 | `LINK_ENV=<중앙 레포>/precheck-results/precheck/link.env make precheck-link` | 둘을 함께 띄운 채 연결 시험: 고객사 파드에서 중앙 배포 API 호출 → manifest 받기 → KMS 공개 키로 서명 확인, 신호 1건 POST | 7 |
-| 16:00 | 두 레포 `make precheck-permissions` | CloudTrail로 실제 쓴 권한 뽑기(트레일을 지우기 전에). 고객사: `ACCESS_ANALYZER_ROLE=<역할 ARN>`. 중앙: 고객사 트레일을 `TRAIL_ARN=$(terraform output -raw cloudtrail_arn)`으로 넘긴다 | |
-| 17:00 | 두 레포 `make precheck-destroy` → `make precheck-leftovers` | 둘 다 지운다. 고객사: 로드 밸런서·볼륨 먼저, `terraform destroy`. 중앙: `terraform destroy`(서명 KMS 키는 7일 삭제 대기). 남은 유료 자원 찾기 | 8 |
+| 16:00 | 두 레포 `make precheck-permissions` | 각 레포가 bootstrap에서 만든 사전 점검 추적·역할로 실제 쓴 권한 뽑기(입력 값 없음, 추적을 지우기 전에) | |
+| 17:00 | 두 레포 `make precheck-destroy` → `make precheck-leftovers` | 둘 다 지운다. leftovers가 사전 점검 추적·역할도 지운다. 고객사: 로드 밸런서·볼륨 먼저, `terraform destroy`. 중앙: `terraform destroy`(서명 KMS 키는 7일 삭제 대기). 남은 유료 자원 찾기 | 8 |
 
 장애 전환(`make precheck-failover`)은 12/22에 하지 않는다. 1/12~1/16 교육용 계정에서 `ENV=edu`로 한다([runbook.md](runbook.md) 5).
 
@@ -94,7 +98,7 @@
 | | `budget_emails` | 예산 알림을 받을 메일 |
 | | `eks_public_endpoint_cidrs` | 내 공인 IP(`https://checkip.amazonaws.com`) + `/32` |
 | 환경 변수 | `AWS_PROFILE` | 위 프로필 이름 |
-| 환경 변수(16:00) | `ACCESS_ANALYZER_ROLE` | IAM 콘솔 → Access Analyzer → 정책 생성에서 처음 만든 서비스 역할 ARN |
+| 환경 변수(16:00, 교육용 계정만) | `ACCESS_ANALYZER_ROLE` | 사전 점검은 비운다(bootstrap이 만든다). 교육용 계정은 직접 준비한 서비스 역할 ARN |
 | `backend.precheck.hcl` | (자동) | `10_bootstrap.sh`가 만든다 |
 
 ## 미리 할 일 (12/21까지)
@@ -127,4 +131,4 @@
 | 시연 EC2 → 내부 ALB | VPN 경로 전파, ALB 보안 그룹이 `onprem_cidr`을 받는지 |
 | CloudTrail | 15분쯤 늦게 보인다. 다시 돌린다 |
 | 스케줄 수동 실행 | ASG 활동 기록, RDS 이벤트(Multi-AZ 시작은 오래 걸린다) |
-| 남은 자원 | `99_leftovers.sh`가 출력한 명령을 사람이 확인하고 실행. state 버킷은 마지막에 |
+| 남은 자원 | `99_leftovers.sh`가 사전 점검 추적·역할을 지운 뒤 남은 것을 찾는다. 출력한 명령은 사람이 확인하고 실행. state 버킷은 마지막에 |

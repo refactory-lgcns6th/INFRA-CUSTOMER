@@ -33,7 +33,7 @@ db_deletion_protection      = false
 db_skip_final_snapshot      = true
 force_destroy_data          = true
 secret_recovery_window_days = 0
-enable_backup_vault_lock    = false
+enable_backup_vault_lock    = false # 잠금이 있으면 보관 기간(7일) 안에는 복구 지점을 못 지운다
 
 # 시연 ERP는 test-repo(공개)에서 빌드한다(비워 두면 빌드, 10분쯤). 앱 팀 이미지가 필요 없다.
 demo_erp_images = { dodam = "", vdf = "" }

@@ -23,7 +23,7 @@
 | `s3.tf` | `documents`(첨부 파일·메일 원문), `mirror`(중앙 묶음 임시), `audit`(앱 감사 로그), `loki`(앱 로그), `sbom` | documents·audit·sbom은 버전 보관 |
 | `messaging.tf` | SQS(PR 등록 이벤트 + DLQ) | 로그인은 고객사 SSO(시연 Keycloak), 메일은 고객사 메일 시스템(시연 EC2 메일 서버). Cognito·SES 없음 |
 | `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리(erp, central, web-search, slack), Grafana 관리자 비밀 값(`grafana-admin`, 무작위 비밀번호), 예산(240 USD), PriorityClass 2개 | `mirror` = 동기화 작업 |
-| `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할 | IAM 권한 없으면 버킷만 |
+| `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할. 사전 점검만 권한 목록용 추적·Access Analyzer 역할(`create_precheck_trail`, `precheck_trail.tf`) | IAM 권한 없으면 버킷만 |
 
 클러스터 안에서 도는 것(앱 매니페스트는 이 레포 밖, Argo CD로 배포): 웹·백엔드(React·Spring Boot), 에이전트(Python·LangGraph), ERP 어댑터(온프레미스와 통신하는 유일한 서비스), Redis(파드 1개, 영구 저장 없음), 웹 탐색, 동기화 작업(`mirror`), Jenkins, Argo CD, 관측(Fluent Bit·Loki·Grafana·Phoenix), 점검(Falco·Trivy Operator).
 테이블은 여기서 만들지 않는다. 사내 DB 스키마는 BE 레포 마이그레이션이 만든다.
@@ -43,14 +43,14 @@
 cp envs/<환경>.tfvars.example envs/<환경>.tfvars   # TODO(사람) 칸을 채운다
 export AWS_PROFILE=<프로필>
 make precheck-preflight  ENV=<환경>   # 00 조회만: 자격 증명, 한도, 영역, Bedrock, CLI
-make precheck-bootstrap  ENV=<환경>   # 10 state 버킷 + backend.<환경>.hcl
+make precheck-bootstrap  ENV=<환경>   # 10 (사전 점검) 추적·Access Analyzer 역할 먼저, state 버킷 + backend.<환경>.hcl
 make precheck-apply      ENV=<환경>   # 20 1차(클러스터) -> 2차(애드온) -> 다시 plan(변경 0)
 make precheck-verify     ENV=<환경>   # 30 노드·IRSA·네트워크·배포 경로·운영 확인
 make precheck-failover   ENV=edu      # 40 장애 전환(1/12~1/16 교육용 계정에서만)
 make precheck-link       ENV=<환경>   # 50 중앙 배포 API 연결 시험(중앙 값은 실행할 때 입력, docs/precheck.md)
 make precheck-permissions ENV=<환경>  # 80 실제로 쓴 권한 뽑기(destroy 전에)
 make precheck-destroy    ENV=<환경>   # 90 로드 밸런서·볼륨 먼저, 그다음 terraform destroy
-make precheck-leftovers  ENV=<환경>   # 99 남은 유료 자원 찾기
+make precheck-leftovers  ENV=<환경>   # 99 사전 점검 추적·역할 지우기 + 남은 유료 자원 찾기
 ```
 
 - 모든 스크립트는 시작할 때 프로필과 계정 ID를 보여 주고 "이 계정이 맞습니까?"를 묻는다. `DRY_RUN=1`을 붙이면 실행할 명령만 출력한다(AWS 접속 없음).
@@ -340,7 +340,8 @@ PR마다 `terraform fmt`, `validate`, `tflint`와 보안 설정 검사(Trivy 0.7
   - Bedrock 호출 비용은 애플리케이션 추론 프로필로 불렀을 때만 `Component = bedrock`·`Model` 태그로 나뉜다. 모델 ID로 직접 부르면 서비스(Amazon Bedrock) 합계로만 보인다.
 - **지우기(1/23, 사전 점검은 당일):** 먼저 아래 값으로 apply 한 뒤 `terraform destroy` 한다. 쿠버네티스가 만든 로드 밸런서·볼륨(Ingress·PVC)을 먼저 지워야 VPC가 지워진다(`scripts/precheck/90_destroy.sh`가 순서대로 한다).
   - `db_deletion_protection = false`, `force_destroy_data = true`(S3 객체·ECR 이미지·Backup 복구 지점까지 지움)
-  - Backup 보관소 잠금이 걸린 계정은 보관 기간(7일) 안에는 복구 지점을 못 지운다. 권한 있는 사람이 잠금을 풀거나 기다린다. 사전 점검은 처음부터 잠금을 끈다(`enable_backup_vault_lock = false`).
+  - Backup 보관소 잠금은 **governance 모드가 기본**이다(`backup_vault_lock_mode = "governance"`). 보관 기간(7일) 안에는 복구 지점을 못 지우지만, 권한 있는 사람이 잠금을 풀 수 있어 1/23에 지울 수 있다. 사전 점검은 처음부터 잠금을 끈다(`enable_backup_vault_lock = false`).
+  - **compliance 모드로 바꾸지 않는다.** compliance는 유예 기간(`backup_vault_lock_changeable_days`, 최소 3일)이 지나면 누구도(AWS도) 잠금을 풀 수 없고, 복구 지점이 남은 보관소는 지울 수 없다. 1/12에 걸면 1/23에 보관소를 못 지우고, 복구 지점이 보관 기간 동안 남아 요금이 계속 나온다. 실제 고객사 운영처럼 지우지 않을 계정에서만 검토한다.
   - 비밀 값은 `secret_recovery_window_days`(기본 0)라 바로 지워진다. 같은 이름으로 다시 만들 수 있다.
   - bootstrap의 state 버킷은 `prevent_destroy`라 terraform으로 지워지지 않는다. 마지막에 사람이 비우고 지운다(`scripts/precheck/99_leftovers.sh`가 명령을 알려 준다).
 

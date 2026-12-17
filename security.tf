@@ -201,15 +201,19 @@ resource "aws_backup_vault" "this" {
   force_destroy = var.force_destroy_data
 }
 
-# 거버넌스 모드(changeable_for_days 없음): 보관 기간 안에는 일반 사용자가 복구 지점을 지울 수 없다.
-# 특별 권한(backup:DeleteBackupVaultLockConfiguration)이 있으면 잠금을 풀 수 있어 프로젝트가 끝난 뒤 정리할 수 있다.
-# 운영에서는 규정 준수 모드(changeable_for_days)를 검토한다. 이 모드는 유예 기간이 지나면 되돌릴 수 없다.
-# 사전 점검처럼 같은 날 지울 계정은 enable_backup_vault_lock = false로 둔다(잠금이 있으면 보관 기간 안에는 복구 지점을 지울 수 없다).
+# 잠금 모드(backup_vault_lock_mode)
+#   governance(기본): changeable_for_days 없음. 보관 기간 안에는 일반 사용자가 복구 지점을 지울 수 없지만,
+#     권한 있는 사용자는 잠금을 풀 수 있어 1/23에 보관소까지 지울 수 있다.
+#   compliance: changeable_for_days(유예 기간, 최소 3일)가 지나면 누구도(AWS도) 잠금을 바꾸거나 풀 수 없고,
+#     복구 지점이 남아 있는 보관소는 지울 수 없다. 1/23 전부 삭제와 맞지 않아 쓰지 않는다.
+# 사전 점검처럼 같은 날 지울 계정은 enable_backup_vault_lock = false로 둔다.
+# 출처: AWS Backup 개발자 안내서 "AWS Backup Vault Lock", Terraform aws_backup_vault_lock_configuration
 resource "aws_backup_vault_lock_configuration" "this" {
-  count              = var.enable_backup && var.enable_backup_vault_lock ? 1 : 0
-  backup_vault_name  = aws_backup_vault.this[0].name
-  min_retention_days = var.backup_retention_days
-  max_retention_days = 35
+  count               = var.enable_backup && var.enable_backup_vault_lock ? 1 : 0
+  backup_vault_name   = aws_backup_vault.this[0].name
+  min_retention_days  = var.backup_retention_days
+  max_retention_days  = 35
+  changeable_for_days = var.backup_vault_lock_mode == "compliance" ? var.backup_vault_lock_changeable_days : null
 }
 
 # RDS가 켜져 있는 평일 근무시간(12:00 KST)에 하루 한 번 찍는다
