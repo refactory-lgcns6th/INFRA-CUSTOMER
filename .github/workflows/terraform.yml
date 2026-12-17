@@ -46,6 +46,37 @@ jobs:
           # 플러그인 설치 때 GitHub API를 로그인한 상태로 불러 공용 IP 요청 한도(403)를 피한다
           GITHUB_TOKEN: ${{ github.token }}
 
+  # 사전 점검 준비물 검사: 스크립트(shellcheck, --dry-run), 시험 매니페스트(kubeconform). AWS·클러스터 접속 없음.
+  precheck:
+    runs-on: ubuntu-latest
+    env:
+      KUBECONFORM_VERSION: "0.8.0" # https://github.com/yannh/kubeconform/releases/tag/v0.8.0 (venfit-deploy와 같은 버전)
+      CRDS_CATALOG_REF: "c8d113b36f975e6aa942b34a80a2074d242dea08" # datreeio/CRDs-catalog (venfit-deploy와 같은 커밋)
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck --version && shellcheck -x -P scripts/precheck scripts/precheck/*.sh
+      - name: dry-run
+        run: make precheck-dry-run ENV=precheck && make precheck-dry-run ENV=edu
+      - name: install kubeconform
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+          C=kubeconform-linux-amd64.tar.gz
+          curl -fsSLO "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/$C"
+          curl -fsSL -o kubeconform_checksums.txt "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/CHECKSUMS"
+          grep " $C\$" kubeconform_checksums.txt | sha256sum -c -
+          tar -xzf "$C" -C bin kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: kubeconform
+        run: |
+          set -euo pipefail
+          kubectl kustomize precheck/manifests/argocd-app > "$RUNNER_TEMP/argocd-app.yaml"
+          kubeconform -strict -summary -kubernetes-version 1.35.0 \
+            -schema-location default \
+            -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/${CRDS_CATALOG_REF}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
+            precheck/manifests/*.yaml "$RUNNER_TEMP/argocd-app.yaml"
+
   # 보안 설정 검사(Trivy, 설정 파일만 본다). AWS 접속 없음.
   # 받아 들이기로 한 항목은 .trivyignore에 이유와 함께 적는다.
   security:

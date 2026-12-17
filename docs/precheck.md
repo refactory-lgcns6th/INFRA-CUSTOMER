@@ -43,3 +43,65 @@
 - 한계: `iam:PassRole`과 S3 객체 단위 동작(데이터 이벤트)은 결과에 나오지 않는다. 손으로 더한다.
 - **트레일이 destroy로 지워지기 전에** 뽑는다(destroy 전 16:00).
 - 결과는 [required-permissions.md](required-permissions.md)에 정리한다.
+
+## 당일 순서 (12/22 화)
+
+사람이 할 일은 ① 자격 증명 연결, ② tfvars 몇 칸 채우기, ③ 아래 명령을 순서대로 실행하기뿐이다.
+모든 스크립트는 시작할 때 `AWS_PROFILE`과 계정 ID를 보여 주고 "이 계정이 맞습니까?"를 묻는다. `DRY_RUN=1`이면 실행할 명령만 출력한다.
+
+| 시각 | 명령 | 하는 일 | 점검 표 |
+|---|---|---|---|
+| 전날까지 | 아래 "미리 할 일" | 한도·모델 사용 신청, CLI 설치, 프로필 등록 | |
+| 09:00 | `make precheck-preflight` | 자격 증명, 리전, vCPU·EIP·VPC 한도, a·b·c t3.large, Bedrock 프로필, CLI 버전(조회만) | |
+| 09:15 | `make precheck-bootstrap` | state 버킷, `backend.precheck.hcl` | |
+| 09:30 | `make precheck-apply` | 1차(클러스터) → 2차(애드온) → 다시 plan(변경 0). 약 1시간. 시각은 `precheck-results/precheck/apply-times.md` | 1 |
+| 11:00 | `make precheck-verify` | 노드·애드온, IRSA·Bedrock, VPN·ALB·ERP, ECR 푸시·Argo CD, CloudTrail·예산, 스케줄 수동(30분 넘게) | 2~6 |
+| 14:00 | `make precheck-failover` | a 영역 노드 비우기, RDS 강제 전환, 응답 확인, 되돌리기 | 7 |
+| 16:00 | `ACCESS_ANALYZER_ROLE=<역할 ARN> make precheck-permissions` | CloudTrail로 실제 쓴 권한 뽑기(트레일을 지우기 전에) | |
+| 17:00 | `make precheck-destroy` → `make precheck-leftovers` | 로드 밸런서·볼륨 먼저, `terraform destroy`, 남은 유료 자원 찾기 | 8 |
+
+명령 앞에 `AWS_PROFILE=<프로필>`을 붙인다(예: `AWS_PROFILE=precheck make precheck-apply`). 1/12 교육용 계정도 같은 명령에 `ENV=edu`를 붙여 쓴다(9 "정리"는 1/23).
+결과 표는 `precheck-results/precheck/*.md`에 남는다(계정 ID가 들어가므로 커밋하지 않는다).
+
+## 사람이 채울 값
+
+| 파일 | 칸 | 값을 구하는 곳 |
+|---|---|---|
+| `envs/precheck.tfvars` (`envs/precheck.tfvars.example` 복사) | `aws_profile` | `aws configure --profile precheck`로 만든 개인 계정 IAM 사용자 프로필 이름 |
+| | `budget_emails` | 예산 알림을 받을 메일 |
+| | `eks_public_endpoint_cidrs` | 내 공인 IP(`https://checkip.amazonaws.com`) + `/32` |
+| 환경 변수 | `AWS_PROFILE` | 위 프로필 이름 |
+| 환경 변수(16:00) | `ACCESS_ANALYZER_ROLE` | IAM 콘솔 → Access Analyzer → 정책 생성에서 처음 만든 서비스 역할 ARN |
+| `backend.precheck.hcl` | (자동) | `10_bootstrap.sh`가 만든다 |
+
+## 미리 할 일 (12/21까지)
+
+- 개인 계정에 IAM 사용자(관리자 권한)와 액세스 키를 만들고 프로필로 등록한다. 루트 키는 쓰지 않는다.
+- Service Quotas: 온디맨드 Standard vCPU 16 이상, Spot Standard vCPU 12 이상, EIP 5(기본) 확인. 모자라면 증가 신청(하루 넘게 걸릴 수 있다).
+- Bedrock 콘솔 → Model access에서 Claude Haiku 5.5 사용 신청(Anthropic 모델은 사용 목적 양식이 필요할 수 있다).
+- 노트북에 terraform 1.10 이상, kubectl, helm, AWS CLI v2, Session Manager 플러그인, python3, make를 설치한다.
+- 이 레포를 main 최신으로 받는다(Argo CD 시험 앱은 main의 `precheck/manifests/argocd-app`을 읽는다).
+
+## FAIL이 나면
+
+| 항목 | 먼저 볼 곳 |
+|---|---|
+| preflight 한도 | Service Quotas 증가 신청. 영역 문제면 `azs`에서 그 영역을 d로 |
+| apply 오류 | 오류 메시지의 자원. 권한 오류면 `docs/required-permissions.md`에 적는다. 같은 이름 충돌이면 `99_leftovers.sh`로 남은 것을 찾는다 |
+| 두 번째 plan 변경 | `precheck-results/precheck/second-plan.txt`. 바뀌는 속성을 코드에 맞추거나 `ignore_changes` |
+| 노드 수·영역 분포 | `kubectl get nodes -L topology.kubernetes.io/zone`, ASG 활동 기록(Spot 부족이면 영역 하나에 몰린다) |
+| 노드 AMI | 노드 그룹 `ami_type`(AL2023) |
+| EKS 애드온·배포 | `kubectl -n <ns> describe deploy <이름>`, `kubectl get events -A --sort-by=.lastTimestamp` |
+| Jenkins 컨트롤러 | `kubectl -n cicd describe pod jenkins-0`(볼륨 영역, PriorityClass) |
+| External Secrets | `kubectl -n venfit-app describe externalsecret precheck-central`(secret-reader 역할 주석, 비밀 값 이름) |
+| Bedrock 호출 | `precheck-results/precheck/bedrock.log`. AccessDenied면 모델 사용 신청 또는 IAM(bedrock.tf "확인 필요") |
+| 허용 안 한 모델 거부 | 같은 로그. 거부되지 않으면 에이전트 정책에 넓은 허용이 섞였다 |
+| VPN 터널 | 시연 EC2 `/var/log/venfit-demo-onprem.log`(SSM 셸), `sudo ipsec statusall` |
+| ERP 어댑터 → 시연 ERP | VPN 터널, 시연 EC2 보안 그룹, `docker ps`(ERP 빌드에 10분쯤) |
+| ECR 푸시 | `kubectl -n cicd logs precheck-ecr-push -c login`(IRSA), `-c push`(저장소 이름, 태그 중복) |
+| Argo CD 테스트 앱 | `kubectl -n argocd describe application precheck-app`(main에 `precheck/manifests/argocd-app`이 있는지) |
+| 내부 ALB | `kubectl -n kube-system logs deploy/aws-load-balancer-controller`(서브넷 태그, IRSA) |
+| 시연 EC2 → 내부 ALB | VPN 경로 전파, ALB 보안 그룹이 `onprem_cidr`을 받는지 |
+| CloudTrail | 15분쯤 늦게 보인다. 다시 돌린다 |
+| 스케줄 수동 실행 | ASG 활동 기록, RDS 이벤트(Multi-AZ 시작은 오래 걸린다) |
+| 남은 자원 | `99_leftovers.sh`가 출력한 명령을 사람이 확인하고 실행. state 버킷은 마지막에 |

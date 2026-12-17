@@ -1,0 +1,63 @@
+# 테스트 앱: nginx 2개(영역에 나눔) + 내부 ALB. 이미지 precheck-app은 Argo CD Application이 ECR 주소로 바꾼다.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: precheck-app
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: precheck-app
+  template:
+    metadata:
+      labels:
+        app: precheck-app
+        venfit.io/tier: business
+    spec:
+      priorityClassName: venfit-business
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: precheck-app
+      containers:
+        - name: web
+          image: precheck-app
+          ports:
+            - containerPort: 80
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: precheck-app
+spec:
+  selector:
+    app: precheck-app
+  ports:
+    - port: 80
+      targetPort: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: precheck-app
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internal
+    alb.ingress.kubernetes.io/target-type: ip
+spec:
+  ingressClassName: alb
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: precheck-app
+                port:
+                  number: 80

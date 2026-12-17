@@ -1,0 +1,14 @@
+# 사전 점검 시험 매니페스트
+
+`scripts/precheck/30_verify.sh`가 `__이름__` 자리를 terraform 출력 값으로 바꿔 적용하고, `90_destroy.sh`가 지운다.
+앱 팀 이미지 없이 돌도록 **공개 이미지만** 쓴다(태그는 2026-12-17 레지스트리에서 확인).
+
+| 파일 | 무엇을 보나 | 이미지 |
+|---|---|---|
+| `namespaces.yaml` | 시험용 네임스페이스와 IRSA 서비스 계정(`venfit-agent:agent`, `venfit-app:secret-reader`) | - |
+| `bedrock-test.yaml` | 에이전트 역할로 Haiku 5.5 호출 1회, 허용 안 한 모델(Sonnet 5.5) 거부 | `public.ecr.aws/aws-cli/aws-cli:2.44.2` |
+| `external-secret.yaml` | `secret-reader` + SecretStore로 비밀 값 `central` 가져오기 | - |
+| `erp-reach.yaml` | `venfit-erp`에서 VPN 너머 시연 ERP 포트에 닿는지 | `public.ecr.aws/docker/library/busybox:1.38.0` |
+| `ecr-push.yaml` | Jenkins 에이전트 서비스 계정(`cicd:jenkins-push`)으로 ECR에 이미지 푸시 | `aws-cli:2.44.2`, `gcr.io/go-containerregistry/crane:v0.22.1` |
+| `argocd-app/` | 테스트 앱(nginx) + 내부 ALB Ingress. Argo CD가 이 폴더를 main에서 읽는다 | 푸시한 ECR 이미지(원본 `public.ecr.aws/nginx/nginx:1.31.11-alpine`) |
+| `argocd-application.yaml` | 위 폴더를 배포하는 Argo CD Application. 이미지는 `kustomize.images`로 ECR 주소를 넣는다 | - |

@@ -11,7 +11,11 @@ crash.log
 *.tfvars
 !*.tfvars.example
 backend.hcl
-!backend.hcl.example
+backend.*.hcl
+!backend.*.hcl.example
+
+# 사전 점검 결과(계정 ID가 들어간다)
+precheck-results/
 
 # 기타
 .DS_Store

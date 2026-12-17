@@ -1,4 +1,4 @@
-# 복사해서 terraform.tfvars 로 쓴다 (terraform.tfvars 는 커밋하지 않음)
+# 모든 변수 예시. 실제로는 환경별 envs/precheck.tfvars, envs/edu.tfvars 를 쓴다(예시를 복사, 커밋하지 않음)
 aws_profile   = "bootcamp"
 budget_emails = ["you@example.com"]
 

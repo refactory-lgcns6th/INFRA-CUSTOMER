@@ -109,3 +109,22 @@ output "ha_status" {
     node_subnet_ids    = module.vpc.private_subnets
   }
 }
+
+# ---------- 사전 점검 스크립트(scripts/precheck)가 읽는 값 ----------
+output "vpn_connection_id" {
+  value = one(aws_vpn_connection.this[*].id)
+}
+
+output "node_asg_name" {
+  description = "노드 그룹 ASG 이름(스케줄 수동 시험, 노드 수 조정)"
+  value       = local.node_asg_name
+}
+
+output "db_instance_identifier" {
+  value = aws_db_instance.this.identifier
+}
+
+output "cloudtrail_arn" {
+  description = "권한 목록 뽑기(IAM Access Analyzer 정책 생성)에 쓰는 트레일"
+  value       = one(aws_cloudtrail.this[*].arn)
+}

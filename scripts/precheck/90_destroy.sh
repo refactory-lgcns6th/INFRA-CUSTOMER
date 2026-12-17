@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# 90. 지우기. 쿠버네티스가 만든 로드 밸런서·볼륨을 먼저 지우고(Ingress·PVC 삭제 후 대기) terraform destroy.
+# 순서를 틀리면 ALB·ENI·EBS가 남아 VPC·서브넷이 지워지지 않는다.
+#
+# envs/<환경>.tfvars에 지우기 값이 들어 있어야 한다(사전 점검 예시는 이미 들어 있다):
+#   db_deletion_protection = false, force_destroy_data = true, db_skip_final_snapshot = true(사전 점검)
+# 교육용 계정(1/23)은 먼저 이 값으로 바꿔 PR·apply 한 뒤 돌린다.
+#
+# 사용: AWS_PROFILE=<프로필> scripts/precheck/90_destroy.sh [--env precheck|edu] [--dry-run] [--yes]
+# shellcheck source=scripts/precheck/lib.sh
+source "$(dirname "$0")/lib.sh"
+parse_args "$@"
+confirm_account
+
+cd "$REPO_ROOT"
+if [ "$DRY_RUN" -eq 0 ]; then
+  for k in 'db_deletion_protection *= *false' 'force_destroy_data *= *true'; do
+    grep -Eq "^[[:space:]]*${k}" "$VAR_FILE" || { echo "${VAR_FILE}에 '${k}'가 없다. 지우기 값부터 넣는다." >&2; exit 1; }
+  done
+fi
+confirm "환경 ${ENV_NAME}의 자원을 모두 지운다. 되돌릴 수 없다."
+
+CLUSTER=$(tf_out cluster_name)
+run aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
+
+log "1) Argo CD 앱과 시험 매니페스트 지우기(내부 ALB 포함)"
+run kubectl -n argocd delete application --all --wait=true --timeout=300s
+run kubectl delete ingress --all-namespaces --all --wait=true --timeout=300s
+run kubectl delete service --all-namespaces --field-selector spec.type=LoadBalancer --wait=true --timeout=300s
+run kubectl delete namespace precheck-app venfit-app venfit-agent venfit-erp --ignore-not-found --wait=true --timeout=300s
+run kubectl -n cicd delete pod precheck-ecr-push --ignore-not-found
+
+log "2) 볼륨(PVC) 지우기: Jenkins 등"
+run kubectl delete pvc --all-namespaces --all --wait=true --timeout=300s
+
+log "3) ALB 컨트롤러가 만든 로드 밸런서가 사라질 때까지 기다리기"
+if [ "$DRY_RUN" -eq 0 ]; then
+  for _ in $(seq 1 30); do
+    n=$(aws resourcegroupstaggingapi get-resources --resource-type-filters elasticloadbalancing:loadbalancer \
+          --tag-filters "Key=elbv2.k8s.aws/cluster,Values=${CLUSTER}" --query 'length(ResourceTagMappingList)' --output text)
+    [ "$n" = "0" ] && break
+    log "로드 밸런서 ${n}개 남음, 기다린다"; sleep 20
+  done
+  [ "$n" = "0" ] || { echo "로드 밸런서가 남았다. EC2 콘솔에서 확인한 뒤 다시 돌린다." >&2; exit 1; }
+else
+  echo "[dry-run] aws resourcegroupstaggingapi get-resources (elbv2.k8s.aws/cluster=${CLUSTER}) 0개가 될 때까지"
+fi
+
+log "4) terraform destroy"
+t0=$(date +%s)
+run terraform init -input=false -reconfigure -backend-config="$BACKEND_FILE"
+run terraform destroy -input=false -var-file="$VAR_FILE" -var install_k8s_addons=true
+log "destroy 걸린 시간: $(( $(date +%s) - t0 ))초"
+if [ "$DRY_RUN" -eq 0 ]; then echo "| destroy 끝 | $(date '+%Y-%m-%d %H:%M:%S') | $(( $(date +%s) - t0 )) |" >> "${RESULTS_DIR}/apply-times.md"; fi
+log "다음: scripts/precheck/99_leftovers.sh --env ${ENV_NAME}"
