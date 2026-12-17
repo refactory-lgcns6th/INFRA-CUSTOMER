@@ -122,9 +122,10 @@
 | `enable_bedrock_app_profiles` | 모델마다 애플리케이션 추론 프로필(태그 `Component = bedrock`, `Model = <ID>`) | `true` |
 
 - **`global`(기본):** 서울에서 Haiku 5.5는 Global 프로필(`global.anthropic.claude-haiku-5-5`)로만 부를 수 있어 요청이 해외 리전에서 처리될 수 있다(AWS 모델 카드: 서울 In-Region·Geo 미지원, Global 지원, 2026-12-17 확인). 호출은 고객사 계정 안에서 하고, Bedrock은 입력을 저장하거나 학습에 쓰지 않는다.
+- **결정(2026-12-17): 이 프로젝트는 Haiku 5.5를 쓰므로 `global`로 간다.** `regional`은 국내 처리가 필요한 고객사를 위해 선택지로만 남긴다.
 - **`regional`(국내 처리):** 서울 리전 안 기반 모델 ARN만 허용하고 다른 리전으로 나가는 프로필은 허용하지 않는다.
   - **Haiku 5.5는 서울 리전 안 호출이 안 된다.** `regional`로 바꾸면 `bedrock_model_ids`도 서울 리전 안 호출을 지원하는 모델로 바꿔야 한다.
-  - AWS 모델별 리전 표에 서울 리전 안 지원으로 나오는 Claude 모델은 Sonnet 5·Opus 5뿐이다. 그런데 같은 모델 카드의 엔드포인트 표는 "N/A"라 **계정에서 실제 호출로 먼저 확인한다**(사전 점검 `30_verify.sh`).
+  - AWS 모델별 리전 표에 서울 리전 안 지원으로 나오는 Claude 모델은 Sonnet 5·Opus 5뿐이다. 그런데 같은 모델 카드의 엔드포인트 표는 "N/A"라 쓰게 되면 **계정에서 실제 호출로 먼저 확인한다**(이번 사전 점검 범위 밖).
   - 예: `bedrock_inference_mode = "regional"`, `bedrock_model_ids = ["anthropic.claude-sonnet-5"]`
 - **대체 모델:** 같은 모드로 부를 수 있는 모델만 넣는다(global이면 global 프로필이 있는 모델).
 - 애플리케이션 추론 프로필을 만드는 권한(`bedrock:CreateInferenceProfile`, `bedrock:TagResource`)은 인프라 apply 역할(bootstrap, AdministratorAccess)에 들어 있다. 교육용 계정에서 apply 하는 사람의 권한이 좁으면 `docs/required-permissions.md`에 적어 요청한다.
