@@ -101,7 +101,12 @@
 
 - 앱: GitHub → Jenkins(EKS `cicd`) → ECR → Argo CD(EKS `argocd`, GitOps) → EKS
 - Argo CD가 지켜보는 배포 레포는 [venfit-deploy](https://github.com/refactory-lgcns6th/venfit-deploy)(공개)다. 앱 배포 설정, 네임스페이스, 서비스 계정(IRSA 역할 주석), `SecretStore`를 거기에 둔다. Jenkins는 빌드 뒤 그 레포의 이미지 태그를 바꾼다.
-- Jenkins 컨트롤러는 executor 0으로 두고, 빌드는 kubernetes 플러그인이 필요할 때 에이전트 파드로 띄운다. 에이전트 서비스 계정 `cicd:jenkins-push`는 벤핏 앱 ECR 저장소에만 푸시할 수 있다. 컨트롤러 데이터는 gp3 10Gi 볼륨.
+- Jenkins 컨트롤러는 executor 0으로 두고, 빌드는 kubernetes 플러그인이 필요할 때 에이전트 파드로 띄운다. 에이전트 서비스 계정 `cicd:jenkins-push`는 벤핏 앱 ECR 저장소에만 푸시할 수 있다(장기 액세스 키 없음, IRSA).
+  - **동시 빌드는 1개**(`agent.containerCap = 1`). 노드 메모리를 지키려는 것이다.
+  - 컨트롤러·에이전트 모두 PriorityClass `venfit-platform`. 업무 파드(라벨 `venfit.io/tier: business`)가 있는 노드는 가능하면 피한다(podAntiAffinity).
+  - 컨트롤러 데이터는 gp3 10Gi 볼륨. **EBS 볼륨은 처음 만든 영역에 묶이므로 컨트롤러는 그 영역 노드에만 뜬다.** 그 영역이 멈추면 Jenkins도 멈춘다(업무 서비스에는 영향 없음).
+  - AWS를 쓰는 1/12부터 자동 CI가 돈다. 그 전에는 각자 노트북에서 빌드·E2E를 한다.
+- Argo CD도 PriorityClass `venfit-platform`(`global.priorityClassName`).
 - Argo CD·Jenkins 화면은 ClusterIP라 밖에서 바로 열 수 없다. `kubectl port-forward`로 연다.
   ```
   kubectl -n argocd port-forward svc/argo-cd-argocd-server 8080:80
@@ -277,7 +282,7 @@ EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
   - `venfit-business`: 웹·백엔드, 에이전트, ERP 어댑터, 동기화(`mirror`), Redis
   - `venfit-platform`: Jenkins, Argo CD, 관측(Fluent Bit·Loki·Grafana·Phoenix), 점검(Falco·Trivy Operator)
 - 웹·백엔드·에이전트는 `topology.kubernetes.io/zone` 기준 `topologySpreadConstraints`로 영역에 나눈다(영역 하나가 멈춰도 남게).
-- Jenkins는 업무 서비스와 다른 노드에 뜨게 한다(podAntiAffinity).
+- **업무 파드에는 라벨 `venfit.io/tier: business`를 단다.** Jenkins가 이 라벨로 업무 서비스와 다른 노드에 뜬다(podAntiAffinity, 이 레포가 설정).
 - Redis는 클러스터 안 파드 1개, 영구 저장 없음.
 - **LLM 공급자는 설정 하나로 바꾼다**(예: `LLM_PROVIDER=anthropic|bedrock`).
   - 노트북 E2E: 팀의 Claude API 키(Anthropic API). 키는 노트북 `.env`에만 두고 커밋하지 않는다. Terraform·Secrets Manager·EKS에는 넣지 않는다.
