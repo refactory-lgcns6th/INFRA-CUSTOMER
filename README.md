@@ -337,9 +337,11 @@ PR마다 `terraform fmt`, `validate`, `tflint`와 보안 설정 검사(Trivy 0.7
 
   - 태그는 **Billing 콘솔 → 비용 할당 태그(Cost allocation tags)에서 `Component`를 직접 활성화해야** Cost Explorer에 나온다. 활성화한 뒤 반영까지 최대 24시간 걸리고, 활성화 이전 비용에는 붙지 않는다. 첫 apply 직후에 켠다.
   - Bedrock 호출 비용은 애플리케이션 추론 프로필로 불렀을 때만 `Component = bedrock`·`Model` 태그로 나뉜다. 모델 ID로 직접 부르면 서비스(Amazon Bedrock) 합계로만 보인다.
-- 끝나면 `db_deletion_protection = false` → `terraform destroy`.
-  - Backup 보관소는 복구 지점이 남아 있으면 지워지지 않는다. 보관 기간(7일)이 지나기를 기다리거나, 권한 있는 사람이 보관소 잠금을 풀고 복구 지점을 지운 뒤 destroy 한다.
-  - CloudTrail·감사 로그 버킷에 로그가 남아 있으면 버킷이 지워지지 않는다. 앱 역할이 아닌 관리자 권한으로 버킷을 비운 뒤 destroy 한다.
+- **지우기(1/23, 사전 점검은 당일):** 먼저 아래 값으로 apply 한 뒤 `terraform destroy` 한다. 쿠버네티스가 만든 로드 밸런서·볼륨(Ingress·PVC)을 먼저 지워야 VPC가 지워진다(`scripts/precheck/90_destroy.sh`가 순서대로 한다).
+  - `db_deletion_protection = false`, `force_destroy_data = true`(S3 객체·ECR 이미지·Backup 복구 지점까지 지움)
+  - Backup 보관소 잠금이 걸린 계정은 보관 기간(7일) 안에는 복구 지점을 못 지운다. 권한 있는 사람이 잠금을 풀거나 기다린다. 사전 점검은 처음부터 잠금을 끈다(`enable_backup_vault_lock = false`).
+  - 비밀 값은 `secret_recovery_window_days`(기본 0)라 바로 지워진다. 같은 이름으로 다시 만들 수 있다.
+  - bootstrap의 state 버킷은 `prevent_destroy`라 terraform으로 지워지지 않는다. 마지막에 사람이 비우고 지운다(`scripts/precheck/99_leftovers.sh`가 명령을 알려 준다).
 
 ## 지킬 것
 

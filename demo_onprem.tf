@@ -83,10 +83,11 @@ resource "random_password" "demo_onprem" {
 }
 
 resource "aws_secretsmanager_secret" "demo_onprem" {
-  count       = var.enable_demo_onprem ? 1 : 0
-  tags        = { Component = "demo-onprem" }
-  name        = "${local.name}/demo-onprem"
-  description = "Demo on-prem: Keycloak admin password, demo ERP API keys"
+  count                   = var.enable_demo_onprem ? 1 : 0
+  tags                    = { Component = "demo-onprem" }
+  name                    = "${local.name}/demo-onprem"
+  recovery_window_in_days = var.secret_recovery_window_days
+  description             = "Demo on-prem: Keycloak admin password, demo ERP API keys"
 }
 
 resource "aws_secretsmanager_secret_version" "demo_onprem" {

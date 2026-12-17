@@ -14,6 +14,8 @@ resource "aws_s3_bucket" "cloudtrail" {
   count  = var.enable_cloudtrail ? 1 : 0
   tags   = { Component = "security" }
   bucket = "${local.name}-cloudtrail-${local.account_id}"
+  # 사전 점검·1/23 삭제 때만 true. 1년 보관 중인 감사 로그를 지우므로 본 운영 중에는 false
+  force_destroy = var.force_destroy_data
 }
 
 resource "aws_s3_bucket_public_access_block" "cloudtrail" {
@@ -195,13 +197,16 @@ resource "aws_backup_vault" "this" {
   count = var.enable_backup ? 1 : 0
   tags  = { Component = "security" }
   name  = "${local.name}-vault"
+  # 복구 지점이 남아 있어도 destroy로 지운다(잠금이 없을 때만 된다)
+  force_destroy = var.force_destroy_data
 }
 
 # 거버넌스 모드(changeable_for_days 없음): 보관 기간 안에는 일반 사용자가 복구 지점을 지울 수 없다.
 # 특별 권한(backup:DeleteBackupVaultLockConfiguration)이 있으면 잠금을 풀 수 있어 프로젝트가 끝난 뒤 정리할 수 있다.
 # 운영에서는 규정 준수 모드(changeable_for_days)를 검토한다. 이 모드는 유예 기간이 지나면 되돌릴 수 없다.
+# 사전 점검처럼 같은 날 지울 계정은 enable_backup_vault_lock = false로 둔다(잠금이 있으면 보관 기간 안에는 복구 지점을 지울 수 없다).
 resource "aws_backup_vault_lock_configuration" "this" {
-  count              = var.enable_backup ? 1 : 0
+  count              = var.enable_backup && var.enable_backup_vault_lock ? 1 : 0
   backup_vault_name  = aws_backup_vault.this[0].name
   min_retention_days = var.backup_retention_days
   max_retention_days = 35

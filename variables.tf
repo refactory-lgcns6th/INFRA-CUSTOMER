@@ -235,8 +235,33 @@ variable "db_engine_version" {
 }
 
 variable "db_deletion_protection" {
-  type    = bool
-  default = true
+  description = "RDS 삭제 보호. 지우기 전(사전 점검, 1/23)에 false로 apply 한다"
+  type        = bool
+  default     = true
+}
+
+variable "db_skip_final_snapshot" {
+  description = "destroy 때 마지막 스냅샷을 남기지 않는다. 사전 점검만 true"
+  type        = bool
+  default     = false
+}
+
+# ---------- 어느 계정에서나 만들고 지우기 (사전 점검, 1/23 삭제) ----------
+variable "secret_recovery_window_days" {
+  description = "Secrets Manager 비밀 값 삭제 대기 기간(일). 0이면 바로 지워 같은 이름으로 다시 만들 수 있다(작업 지시 v6). 7~30으로 늘리면 실수로 지운 값을 되살릴 수 있다"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.secret_recovery_window_days == 0 || (var.secret_recovery_window_days >= 7 && var.secret_recovery_window_days <= 30)
+    error_message = "0 또는 7~30만 쓸 수 있다."
+  }
+}
+
+variable "force_destroy_data" {
+  description = "destroy 때 S3 객체·ECR 이미지·Backup 복구 지점이 남아 있어도 지운다. 사전 점검과 1/23 삭제 직전에만 true"
+  type        = bool
+  default     = false
 }
 
 # ---------- 비용 ----------
@@ -291,6 +316,12 @@ variable "enable_guardduty" {
 
 variable "enable_backup" {
   description = "AWS Backup으로 RDS 스냅샷(평일 12:00 KST) + 보관소 잠금(거버넌스 모드)"
+  type        = bool
+  default     = true
+}
+
+variable "enable_backup_vault_lock" {
+  description = "Backup 보관소 잠금(거버넌스 모드). 같은 날 지울 사전 점검 계정은 false"
   type        = bool
   default     = true
 }
