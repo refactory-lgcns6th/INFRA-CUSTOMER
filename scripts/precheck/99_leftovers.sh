@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 99. 남은 유료 자원 찾기(조회만). 남은 게 있으면 목록과 지우는 명령을 출력한다. 지우는 것은 사람이 한다.
+# 99. 사전 점검 추적·Access Analyzer 역할 지우기(bootstrap) + 남은 유료 자원 찾기(조회만). 남은 게 있으면 목록과 지우는 명령을 출력한다. 지우는 것은 사람이 한다.
 # 대상: NAT, EIP, EBS 볼륨, 로드 밸런서, VPN 연결, RDS 인스턴스·스냅샷, 로그 그룹, ECR 저장소, S3 버킷(state 버킷 포함), 비밀 값
 #
 # 사용: AWS_PROFILE=<프로필> scripts/precheck/99_leftovers.sh [--env precheck|edu] [--dry-run] [--yes]
@@ -10,6 +10,22 @@ confirm_account
 set +e
 
 P="$NAME_PREFIX"
+
+# 사전 점검 추적·역할은 bootstrap에서 create_precheck_trail=false로 다시 apply해 지운다(state 버킷은 그대로).
+# 80_permissions.sh(권한 목록)를 돌린 뒤에 지운다. 추적 버킷은 force_destroy라 로그와 함께 지워진다.
+if [ "$ENV_NAME" = "precheck" ]; then
+  BOOT="${REPO_ROOT}/bootstrap"
+  if [ -n "$(boot_out precheck_trail_arn)" ]; then
+    log "사전 점검 추적·Access Analyzer 역할 지우기"
+    confirm "80_permissions.sh로 권한 목록을 뽑았는가? 추적과 로그를 지운다."
+    run terraform -chdir="$BOOT" workspace select "$ENV_NAME"
+    run terraform -chdir="$BOOT" apply -input=false -var "aws_profile=${AWS_PROFILE:-}" \
+      -var create_github_roles=false -var create_precheck_trail=false
+  else
+    log "사전 점검 추적이 이미 없다"
+  fi
+fi
+
 found=0
 show() { # $1 종류, $2 목록(줄마다 하나), $3 지우는 명령 틀(%s 자리에 ID)
   local kind="$1" list="$2" cmd="$3" id
@@ -44,6 +60,10 @@ show "비밀 값" "$(query aws secretsmanager list-secrets --include-planned-del
   "aws secretsmanager delete-secret --force-delete-without-recovery --secret-id %s"
 show "Backup 보관소" "$(query aws backup list-backup-vaults --query "BackupVaultList[?starts_with(BackupVaultName, '${P}')].BackupVaultName" --output text)" \
   "aws backup delete-backup-vault --backup-vault-name %s   # 복구 지점을 먼저 지운다"
+show "CloudTrail 추적" "$(query aws cloudtrail describe-trails --query "trailList[?starts_with(Name, '${P}')].Name" --output text)" \
+  "aws cloudtrail delete-trail --name %s"
+show "Access Analyzer 역할" "$(query aws iam list-roles --path-prefix /service-role/ --query "Roles[?RoleName=='AccessAnalyzerMonitorServiceRole_${P}'].RoleName" --output text)" \
+  "aws iam delete-role-policy --role-name %s --policy-name read-precheck-trail && aws iam delete-role --role-name %s"
 
 if [ "$DRY_RUN" -eq 1 ]; then
   result "남은 자원" SKIP "dry-run"

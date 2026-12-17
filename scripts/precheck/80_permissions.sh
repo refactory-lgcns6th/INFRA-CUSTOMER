@@ -4,23 +4,26 @@
 #
 # 필요한 값(환경 변수)
 #   START_TIME            점검 시작 시각(ISO 8601, 예: 2026-12-22T00:00:00Z). 비우면 precheck-results/<환경>/apply-times.md의 첫 시각
-#   ACCESS_ANALYZER_ROLE  Access Analyzer가 트레일을 읽을 서비스 역할 ARN(콘솔 "정책 생성"에서 처음 만들 수 있다, docs/precheck.md)
+#   TRAIL_ARN             추적 ARN. 비우면 bootstrap precheck_trail_arn(사전 점검), 그것도 없으면 본체 cloudtrail_arn
+#   ACCESS_ANALYZER_ROLE  Access Analyzer 서비스 역할 ARN. 비우면 bootstrap access_analyzer_role_arn(사전 점검)
+#   (사전 점검은 10_bootstrap.sh가 추적과 역할을 먼저 만들어 apply 전 작업까지 기록된다)
 #   PRINCIPAL_ARN         권한을 뽑을 주체(기본: 지금 자격 증명. 역할이면 역할 ARN으로 바꾼다)
 #
 # 결과: precheck-results/<환경>/generated-policy.json (계정 ID 그대로, 커밋하지 않음)
 #       precheck-results/<환경>/required-permissions.draft.md (계정 ID를 <ACCOUNT_ID>로 가림)
 #       -> 사람이 읽고 docs/required-permissions.md에 옮긴다(공개 레포라 계정 ID를 적지 않는다).
 #
-# 사용: AWS_PROFILE=<프로필> ACCESS_ANALYZER_ROLE=arn:... scripts/precheck/80_permissions.sh [--env ...] [--dry-run] [--yes]
+# 사용: AWS_PROFILE=<프로필> scripts/precheck/80_permissions.sh [--env ...] [--dry-run] [--yes]
 # shellcheck source=scripts/precheck/lib.sh
 source "$(dirname "$0")/lib.sh"
 parse_args "$@"
 confirm_account
 
-TRAIL=$(tf_out cloudtrail_arn)
-ROLE="${ACCESS_ANALYZER_ROLE:-}"
-if [ -z "$ROLE" ] && [ "$DRY_RUN" -eq 0 ]; then
-  echo "ACCESS_ANALYZER_ROLE을 지정한다(docs/precheck.md \"권한 목록 뽑기\")." >&2; exit 1
+TRAIL="${TRAIL_ARN:-$(boot_out precheck_trail_arn)}"
+[ -n "$TRAIL" ] || TRAIL=$(tf_out cloudtrail_arn)
+ROLE="${ACCESS_ANALYZER_ROLE:-$(boot_out access_analyzer_role_arn)}"
+if [ -z "$ROLE" ]; then
+  echo "Access Analyzer 역할이 없다. 사전 점검은 10_bootstrap.sh가 만든다. 다른 계정은 ACCESS_ANALYZER_ROLE을 준다(docs/precheck.md)." >&2; exit 1
 fi
 if [ -z "${PRINCIPAL_ARN:-}" ]; then
   if [ "$DRY_RUN" -eq 1 ]; then PRINCIPAL_ARN="DRY_RUN_PRINCIPAL"

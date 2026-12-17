@@ -321,9 +321,29 @@ variable "enable_backup" {
 }
 
 variable "enable_backup_vault_lock" {
-  description = "Backup 보관소 잠금(거버넌스 모드). 같은 날 지울 사전 점검 계정은 false"
+  description = "Backup 보관소 잠금. 모드는 backup_vault_lock_mode. 같은 날 지울 사전 점검 계정은 false"
   type        = bool
   default     = true
+}
+
+variable "backup_vault_lock_mode" {
+  description = "보관소 잠금 모드. governance(기본, 권한 있는 사용자가 잠금을 풀 수 있음) | compliance(유예 기간 뒤 되돌릴 수 없음, 복구 지점이 있으면 보관소를 지울 수 없음)"
+  type        = string
+  default     = "governance"
+  validation {
+    condition     = contains(["governance", "compliance"], var.backup_vault_lock_mode)
+    error_message = "backup_vault_lock_mode는 governance 또는 compliance."
+  }
+}
+
+variable "backup_vault_lock_changeable_days" {
+  description = "compliance 모드의 유예 기간(일, 3 이상). 이 기간 안에만 잠금을 바꾸거나 풀 수 있다. governance에서는 쓰지 않는다"
+  type        = number
+  default     = 3
+  validation {
+    condition     = var.backup_vault_lock_changeable_days >= 3
+    error_message = "유예 기간은 3일 이상이어야 한다(AWS Backup 제한)."
+  }
 }
 
 variable "backup_retention_days" {

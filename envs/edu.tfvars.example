@@ -22,4 +22,5 @@ node_capacity_type = "SPOT"
 
 # 1/23 지우기 직전에만 바꾼다(PR -> apply -> 90_destroy.sh)
 # db_deletion_protection = false
+# (보관소 잠금은 기본 governance. compliance로 바꾸면 1/23에 보관소를 못 지운다: README "지우기")
 # force_destroy_data     = true
