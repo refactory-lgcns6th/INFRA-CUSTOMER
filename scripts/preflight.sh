@@ -11,9 +11,9 @@ export AWS_REGION="${AWS_REGION:-ap-northeast-2}"
 export AWS_PAGER=""
 AZS="${AZS:-a b c}"
 NODE_TYPES="${NODE_TYPES:-t3.large t3a.large}"
-NEED_ONDEMAND_VCPU=16   # demo_ha: 노드 6대 x 2 + 시연 EC2 2 = 14, 여유 포함 16
-NEED_SPOT_VCPU=6        # 평소: Spot t3.large 3대 x 2
-NEED_EIP=4              # demo_ha: NAT 3개 + 시연 EC2 1개
+NEED_ONDEMAND_VCPU=16   # 1/16~1/22: 노드 6대 x 2 + 시연 EC2 2 = 14, 여유 포함 16
+NEED_SPOT_VCPU=12       # 1/12~1/15: Spot t3.large 6대 x 2
+NEED_EIP=4              # NAT 3개 + 시연 EC2 1개
 NEED_VPC=2              # 벤핏 VPC + 시연용 VPC
 
 fails=0

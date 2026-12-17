@@ -11,15 +11,15 @@
 
 | 파일 | 자원 | 비고 |
 |---|---|---|
-| `network.tf` | VPC: 가용 영역 a·b·c마다 퍼블릭(NAT, 평소 a에 1개만), 프라이빗(EKS 노드·내부 ALB), DB 서브넷, 모두 9개. S3 게이트웨이 엔드포인트, 가상 프라이빗 게이트웨이, VPC 흐름 로그 | 유료 인터페이스 엔드포인트 없음 |
+| `network.tf` | VPC: 가용 영역 a·b·c마다 퍼블릭(NAT, 영역마다 1개), 프라이빗(EKS 노드·내부 ALB), DB 서브넷, 모두 9개. S3 게이트웨이 엔드포인트, 가상 프라이빗 게이트웨이, VPC 흐름 로그 | 유료 인터페이스 엔드포인트 없음 |
 | `security.tf` | CloudTrail(S3 + CloudWatch Logs), GuardDuty, AWS Backup(RDS, 보관소 잠금) | 항목별 `enable_*`(기본 true) |
 | `vpn.tf` | 고객 게이트웨이, Site-to-Site VPN(정적 경로), 터널 정보 비밀 값 | `enable_vpn`(기본 true) |
 | `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, EC2 t3.large(strongSwan + ERP 2종 + Keycloak + 메일 서버), 시연용 비밀 값. 팀원은 SSM 포트 포워딩으로 접속 | `enable_demo_onprem`(기본 true) |
-| `eks.tf` | EKS 1.35(VPC CNI 네트워크 정책 켬) + 관리형 노드 그룹(AL2023, Spot t3.large·t3a.large 3대, 영역마다 1대) | 시연 주간 `demo_ha`: 온디맨드 6대, RDS Multi-AZ, NAT 3개 |
+| `eks.tf` | EKS 1.35(VPC CNI 네트워크 정책 켬) + 관리형 노드 그룹(AL2023, t3.large 6대, 영역마다 2대. 1/12~1/15 Spot, 1/16~1/22 온디맨드) | 3개 영역 이중화(`nat_per_az`, `rds_multi_az`, 기본 true) |
 | `eks_addons.tf` | ALB 컨트롤러, External Secrets, EBS CSI + gp3 StorageClass, Argo CD(`argocd`), Jenkins(`cicd`) | `install_k8s_addons = true`일 때 |
 | `schedule.tf` | 평일 근무시간 스케줄: 노드 ASG 예약 조정, RDS·시연 EC2 시작·중지 | `enable_work_hours_schedule`(기본 true) |
 | `irsa.tf` | 파드별 IAM 역할: 에이전트(Bedrock Haiku 5.5만), 백엔드(SQS·S3·감사 로그), 동기화(S3), Loki(S3), Grafana(CloudWatch 지표), 네임스페이스별 비밀 값 읽기, EBS CSI, Jenkins 푸시(ECR·SBOM) | 아래 "네임스페이스와 서비스 계정" |
-| `rds.tf` | PostgreSQL 16(pgvector), db.t4g.small, 단일 AZ | 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
+| `rds.tf` | PostgreSQL 16(pgvector), db.t4g.small, Multi-AZ(대기 DB 자동 전환) | 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
 | `s3.tf` | `documents`(첨부 파일·메일 원문), `mirror`(중앙 묶음 임시), `audit`(앱 감사 로그), `loki`(앱 로그), `sbom` | documents·audit·sbom은 버전 보관 |
 | `messaging.tf` | SQS(PR 등록 이벤트 + DLQ) | 로그인은 고객사 SSO(시연 Keycloak), 메일은 고객사 메일 시스템(시연 EC2 메일 서버). Cognito·SES 없음 |
 | `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리(erp, central, web-search, slack), Grafana 관리자 비밀 값(`grafana-admin`, 무작위 비밀번호), 예산(250 USD), PriorityClass 2개 | `mirror` = 동기화 작업 |
@@ -58,8 +58,8 @@
 8. 비밀 값 넣기(콘솔이나 CLI): `venfit-customer-a/erp`(시연이면 아래 "벤핏(BE) 연결 값"), `central`, `web-search`
 9. VPN 터널 확인: VPC 콘솔 → Site-to-Site VPN 연결에서 터널 1이 UP인지 본다(근무시간에만, 시연 EC2가 켜져 있을 때).
 10. Billing 콘솔에서 비용 할당 태그 `Component`를 활성화한다(아래 "비용").
-11. 12/20까지: 온디맨드 vCPU 한도(16 이상), EIP 한도, a·b·c에서 t3.large를 띄울 수 있는지 확인한다(아래 "시연 주간 이중화"). `AWS_PROFILE=bootcamp scripts/preflight.sh`가 조회 명령만으로 한 번에 본다. 계정을 받으면 bootstrap보다 먼저 돌린다.
-12. 시연 주간 전환: `demo_ha = true` → PR에서 plan 확인 → 사람이 apply(아래 "시연 주간 이중화"). 1/23에 전체 삭제한다.
+11. 계정을 받으면 bootstrap보다 먼저: 온디맨드 vCPU 한도(16 이상), Spot vCPU 한도(12 이상), EIP 한도, a·b·c에서 t3.large를 띄울 수 있는지 확인한다(아래 "3개 영역 이중화"). `AWS_PROFILE=bootcamp scripts/preflight.sh`가 조회 명령만으로 한 번에 본다.
+12. 1/15(금) 18:00 노드가 0대가 된 뒤 `node_capacity_type = "ON_DEMAND"` → PR에서 plan 확인 → 사람이 apply(아래 "Spot → 온디맨드 전환"). 1/23에 전체 삭제한다.
 
 ## 네임스페이스와 서비스 계정 (아키텍처 v2.0)
 
@@ -215,63 +215,63 @@ aws ssm start-session --target $ID --document-name AWS-StartPortForwardingSessio
 브라우저에서 `http://localhost:<localPortNumber>`로 연다. 명령 창을 닫으면 연결이 끊긴다.
 EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
 
-## 운영 시간 (신청서 v10)
+## 운영 시간
 
+- AWS 사용 기간은 **1/12(화)~1/22(금)**이다. 1/23(토)에 전부 삭제한다. 그 전 개발과 E2E는 각자 노트북에서 docker compose로 한다.
 - 노드, RDS, 시연 EC2는 **평일 09:00~18:00(Asia/Seoul)에만** 켠다. 밤·주말에는 노드 0대, RDS 중지, 시연 EC2 중지.
-  - 노드: 평일 08:50 desired 3, 18:00 desired 0 (ASG 예약 조정)
+  - 노드: 평일 08:50 desired 6, 18:00 desired 0 (ASG 예약 조정)
   - RDS·시연 EC2: 평일 08:40 시작, 18:00 중지 (EventBridge Scheduler)
-- EKS 컨트롤 플레인, NAT, ALB, VPN은 12/21~1/22 동안 계속 켜 둔다.
-- **공휴일(12/25, 1/1)에도 스케줄은 그대로 돈다.** 그날은 아침에 사람이 끈다.
+- EKS 컨트롤 플레인, NAT 3개, ALB, VPN은 1/12~1/22 동안 계속 켜 둔다.
+- 이 기간에는 평일 공휴일이 없다. 하루를 통째로 쉬면 아침에 사람이 끈다.
   ```
   aws autoscaling set-desired-capacity --auto-scaling-group-name <ASG 이름> --desired-capacity 0
   aws rds stop-db-instance --db-instance-identifier venfit-customer-a-db
   ```
-- 중지한 RDS는 7일이 지나면 AWS가 자동으로 다시 켠다. 평일 스케줄이 돌면 문제없지만, 연휴처럼 길게 끌 때는 확인한다.
-- 노드는 Spot(`t3.large`, `t3a.large`)으로 운영한다. **시연 주간(1/19~1/22)에는** `terraform.tfvars`에서 `demo_ha = true`로 바꿔 apply한다(온디맨드 6대, 아래 "시연 주간 이중화").
-  - **구매 방식이 바뀌면 노드 그룹이 새로 만들어진다**(기존 노드를 지우고 교체). `node_capacity_type`만 따로 바꿔도 마찬가지다.
-  - 노드 그룹 ASG가 a·b·c 세 영역에 고르게 나눠 3대를 1대씩 띄운다(Spot을 못 얻은 영역이 있으면 고르지 않을 수 있다).
+- 중지한 RDS는 7일이 지나면 AWS가 자동으로 다시 켠다. 기간이 11일이라 평일 스케줄이 돌면 문제없다.
 
-### 시연 주간 이중화 `demo_ha` (1/19~1/22, 아키텍처 v2.4)
+### 3개 영역 이중화 (처음부터 켬)
 
-평소에는 Spot 노드 3대(영역마다 1대), NAT 1개(a), RDS 단일 AZ다. 시연 주간에만 `demo_ha = true`로 바꿔 영역 하나가 멈춰도 남은 두 영역이 전부를 받게 한다.
+영역 하나가 멈춰도 남은 두 영역이 전부를 받게 처음부터 이중화해 둔다.
 
-| | 평소 (`demo_ha = false`) | 시연 주간 (`demo_ha = true`) |
+| 자원 | 구성 | 끄는 변수 |
 |---|---|---|
-| 노드 | Spot 3대, 영역마다 1대 | 온디맨드 6대, 영역마다 2대 (`node_capacity_type`보다 우선) |
-| NAT | 1개 (a) | 영역마다 1개 (3개, 공인 IP도 3개) |
-| RDS | 단일 AZ | Multi-AZ (다른 영역에 대기) |
-| 08:50 노드 수 | 3 | 6 |
+| 노드 | t3.large 6대, 영역마다 2대. 영역 하나가 멈추면 남은 4대가 전부를 받는다 | `node_desired` |
+| NAT | 영역마다 1개(3개, 공인 IP도 3개). 각 영역은 자기 NAT로 나간다 | `nat_per_az = false`(a에 1개) |
+| RDS | Multi-AZ(다른 영역에 대기 DB, 장애 때 자동 전환) | `rds_multi_az = false`(단일 AZ) |
 
-켜기 (1/19 월요일 아침, **아직 미정**: 켜는 날짜와 시각은 팀에서 확정한다)
-1. RDS가 켜진 뒤(평일 08:40 시작) `terraform.tfvars`에 `demo_ha = true` → PR에서 plan 확인 → 사람이 main에서 apply.
-   - 멈춘 RDS는 Multi-AZ로 바꿀 수 없다. RDS 상태가 "사용 가능"인지 먼저 본다.
-   - RDS 대기를 만드는 데 10~20분 걸린다.
-   - 노드 그룹 구매 방식이 바뀌어 노드 그룹이 새로 만들어진다(기존 Spot 노드를 지우고 온디맨드 6대로 교체). 바뀌는 동안 앱이 잠깐 멈출 수 있다.
-   - NAT가 영역마다 생기며 프라이빗 라우팅이 바뀐다. 바뀌는 동안 잠깐 바깥 통신이 끊길 수 있다.
-   - 모두 합쳐 30분 안팎 걸린다고 보고, 시연·시험 전에 여유를 둔다. 이날 저녁 18:00부터는 스케줄이 평소처럼 노드를 0대로 내린다.
-   - 금요일(1/16) 저녁에 켜지 않는 이유: RDS가 이미 멈춰 있어 Multi-AZ로 바꿀 수 없고, 바로 뜬 온디맨드 6대가 주말 내내 요금을 낸다.
-2. `terraform output ha_status`로 NAT 개수(3), RDS Multi-AZ(true), 노드 구매 방식(ON_DEMAND)을 확인한다.
+- 끄는 변수는 사전 점검이나 비용 절감 때만 쓴다. 본 배포는 기본값(켬) 그대로 둔다.
+- `terraform output ha_status`로 NAT 개수(3), RDS Multi-AZ(true), 노드 구매 방식·수(6), 노드 서브넷(영역마다 1개)을 확인한다.
 
-끄기: 따로 끄지 않고 1/23 전체 삭제로 대신한다.
+미리 확인 (계정을 받으면, `scripts/preflight.sh`)
+- 온디맨드 vCPU 한도 16 이상: 노드 6대 × 2 vCPU = 12 + 시연 EC2 2 = 14. Service Quotas의 "Running On-Demand Standard instances".
+- Spot vCPU 한도 12 이상: 노드 6대 × 2. "All Standard Spot Instance Requests".
+- EIP 한도(기본 5)가 NAT 3개 + 시연 EC2 1개를 담을 수 있는지.
+- a·b·c 모두에서 t3.large를 띄울 수 있는지. 안 되는 영역이 있으면 `azs`에서 그 영역을 d로 바꾼다.
 
-시험 (1/19 오전, 켠 뒤. 사람이 실행)
-1. a 영역 노드 2대를 비운다: `kubectl drain <노드> --ignore-daemonsets --delete-emptydir-data`
-2. RDS를 다른 영역으로 넘긴다: `aws rds reboot-db-instance --db-instance-identifier venfit-customer-a-db --force-failover`
+### Spot → 온디맨드 전환 (1/15 금요일 저녁)
+
+- 1/12~1/15는 Spot(`t3.large`, `t3a.large`), 1/16~1/22는 온디맨드로 운영한다.
+- **구매 방식이 바뀌면 노드 그룹이 새로 만들어진다**(기존 노드를 지우고 교체). 그래서 노드가 0대인 때 바꾼다.
+  1. 1/15(금) 18:00 스케줄이 노드를 0대로 내린 뒤 `terraform.tfvars`에 `node_capacity_type = "ON_DEMAND"` → PR에서 plan 확인(노드 그룹 교체) → 사람이 main에서 apply.
+  2. 새 노드 그룹이 생기면 ASG 이름이 바뀐다. 스케줄(`aws_autoscaling_schedule`)도 같은 apply에서 새 ASG로 다시 걸린다. plan에 둘 다 나오는지 본다.
+  3. 1/18(월) 08:50에 온디맨드 6대가 뜨는지 확인한다.
+- Spot을 못 얻은 영역이 있으면 6대가 고르게 나뉘지 않을 수 있다. `kubectl get nodes -L topology.kubernetes.io/zone`으로 본다.
+
+### 장애 전환 시험 (1/12~1/16 중, 사람이 실행)
+
+1. 한 영역(예: a)의 노드 2대를 비운다: `kubectl drain <노드> --ignore-daemonsets --delete-emptydir-data`
+2. RDS를 대기 DB로 넘긴다: `aws rds reboot-db-instance --db-instance-identifier venfit-customer-a-db --force-failover`
 3. 남은 두 영역만으로 화면과 에이전트가 도는지 확인한 뒤 `kubectl uncordon <노드>`.
-
-미리 확인 (12/20)
-- 교육용 계정의 온디맨드 vCPU 한도가 16 이상이어야 한다(노드 6대 × 2 + 시연 EC2 2 = 14 vCPU). Service Quotas의 "Running On-Demand Standard instances"로 본다.
-- a·b·c 모두에서 t3.large를 띄울 수 있는지 확인한다. 안 되는 영역이 있으면 `azs`에서 그 영역을 d로 바꾼다.
-- 계정의 EIP 한도(기본 5)가 NAT 3개 + 시연 EC2 1개를 담을 수 있는지 확인한다.
+4. 걸린 시간(파드 재배치, DB 전환)을 적어 둔다. 복구 목표는 RTO 4시간, RPO 1시간이다.
 
 ### 앱 팀에 전달할 것
 
 - 앱 배포 설정은 [venfit-deploy](https://github.com/refactory-lgcns6th/venfit-deploy)의 `apps/<앱>/`에 둔다. 이 레포의 이름(네임스페이스, IRSA 역할, 비밀 값, PriorityClass, gp3)을 그대로 쓴다.
-
-- 파드 우선순위: `priorityClassName`을 꼭 쓴다. `install_k8s_addons = true`일 때 이 레포가 만든다.
+- **모든 파드에 requests/limits와 `priorityClassName`을 단다.** PriorityClass는 `install_k8s_addons = true`일 때 이 레포가 만든다.
   - `venfit-business`: 웹·백엔드, 에이전트, ERP 어댑터, 동기화(`mirror`), Redis
-  - `venfit-platform`: Jenkins, 관측(Fluent Bit·Loki·Grafana·Phoenix), 점검(Falco·Trivy Operator)
-- 웹·백엔드·에이전트는 `topology.kubernetes.io/zone` 기준 `topologySpreadConstraints`로 영역에 나눈다(시연 주간에 영역 하나가 멈춰도 남게).
+  - `venfit-platform`: Jenkins, Argo CD, 관측(Fluent Bit·Loki·Grafana·Phoenix), 점검(Falco·Trivy Operator)
+- 웹·백엔드·에이전트는 `topology.kubernetes.io/zone` 기준 `topologySpreadConstraints`로 영역에 나눈다(영역 하나가 멈춰도 남게).
+- Jenkins는 업무 서비스와 다른 노드에 뜨게 한다(podAntiAffinity).
 - Redis는 클러스터 안 파드 1개, 영구 저장 없음.
 
 ### 스케줄러 IAM 역할을 만들 수 없을 때

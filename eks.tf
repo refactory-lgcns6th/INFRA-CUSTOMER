@@ -38,22 +38,18 @@ module "eks" {
       # 1.33부터 AL2 AMI가 없다. AL2023을 명시한다
       ami_type       = "AL2023_x86_64_STANDARD"
       instance_types = var.node_instance_types
-      capacity_type  = local.node_capacity_type
-      min_size       = local.node_min
-      desired_size   = local.node_desired
-      max_size       = local.node_max
-      disk_size      = 30
-      tags           = { Component = "nodes" } # 노드 EC2·EBS에도 붙는다
+      capacity_type  = var.node_capacity_type
+      min_size       = var.node_min
+      desired_size   = var.node_desired
+      max_size       = var.node_max
+      # 프라이빗 서브넷 3개(a·b·c) 전부. ASG가 영역마다 고르게 나눠 띄운다
+      subnet_ids = module.vpc.private_subnets
+      disk_size  = 30
+      tags       = { Component = "nodes" } # 노드 EC2·EBS에도 붙는다
     }
   }
 }
 
-# 노드 수와 구매 방식. 평소 Spot 3대(영역마다 1대), 시연 주간(demo_ha)에는 온디맨드 6대(영역마다 2대).
-# 영역 하나가 멈춰도 남은 두 영역의 4대가 전부를 받는다.
-# capacity_type이 바뀌면 노드 그룹이 새로 만들어진다(기존 노드를 지우고 교체).
-locals {
-  node_capacity_type = var.demo_ha ? "ON_DEMAND" : var.node_capacity_type
-  node_min           = var.demo_ha ? 6 : var.node_min
-  node_desired       = var.demo_ha ? 6 : var.node_desired
-  node_max           = var.demo_ha ? 6 : var.node_max
-}
+# 노드: 처음부터 6대(영역마다 2대). 영역 하나가 멈춰도 남은 두 영역의 4대가 전부를 받는다.
+# 1/12~1/15는 Spot, 1/16~1/22는 온디맨드(node_capacity_type). 바꾸면 노드 그룹이 새로 만들어진다(기존 노드를 지우고 교체).
+# 그래서 노드가 0대인 1/15(금) 18:00 이후에 바꿔 apply 한다(README "Spot → 온디맨드 전환").
