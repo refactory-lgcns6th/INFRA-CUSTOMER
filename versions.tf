@@ -30,7 +30,7 @@ provider "aws" {
       Project   = var.project
       Customer  = var.customer
       ManagedBy = "terraform"
-      Repo      = "refactory-lgcns6th/INFRA-CUSTOMER"
+      Repo      = "refactory-lgcns6th/venfit-infra-customer"
     }
   }
 }

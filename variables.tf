@@ -70,7 +70,7 @@ variable "demo_instance_type" {
 }
 
 variable "demo_erp_images" {
-  description = "가상 고객사 ERP 이미지(키: dodam, vdf). 비우면 test-repo/mock_companies에서 그 회사 서비스를 빌드한다. 이미지는 demo_erp_ports의 포트로 API를 연다고 본다"
+  description = "가상 고객사 ERP 이미지(키: dodam, vdf). 비우면 venfit-mock-erp/mock_companies에서 그 회사 서비스를 빌드한다. 이미지는 demo_erp_ports의 포트로 API를 연다고 본다"
   type        = map(string)
   default     = { dodam = "", vdf = "" }
 
@@ -81,15 +81,15 @@ variable "demo_erp_images" {
 }
 
 variable "demo_erp_ports" {
-  description = "벤핏 VPC에서 열 ERP API 포트 (test-repo 기준: 도담 8201 /erp, VDF 8101 /api). 직원용 화면(8200, 8100)은 열지 않고 SSM 포트 포워딩으로 본다"
+  description = "벤핏 VPC에서 열 ERP API 포트 (venfit-mock-erp 기준: 도담 8201 /erp, VDF 8101 /api). 직원용 화면(8200, 8100)은 열지 않고 SSM 포트 포워딩으로 본다"
   type        = map(number)
   default     = { dodam = 8201, vdf = 8101 }
 }
 
 variable "demo_erp_repo_url" {
-  description = "시연 ERP 코드 저장소 (test-repo, 공개). EC2가 첫 부팅 때 받는다"
+  description = "시연 ERP 코드 저장소 (venfit-mock-erp, 공개). EC2가 첫 부팅 때 받는다"
   type        = string
-  default     = "https://github.com/refactory-lgcns6th/test-repo.git"
+  default     = "https://github.com/refactory-lgcns6th/venfit-mock-erp.git"
 }
 
 variable "demo_erp_git_ref" {
