@@ -9,6 +9,8 @@ resource "aws_ecr_repository" "app" {
   tags                 = { Component = "ci" } # CI가 올리는 이미지 저장소
   name                 = "${local.name}/${each.key}"
   image_tag_mutability = "IMMUTABLE"
+  # 이미지가 남아 있어도 destroy로 지운다(force_destroy_data, 사전 점검·1/23 삭제 때만 true)
+  force_delete = var.force_destroy_data
 
   image_scanning_configuration {
     scan_on_push = true
@@ -30,27 +32,31 @@ resource "aws_ecr_lifecycle_policy" "app" {
 
 # ---------- Secrets Manager: 자리만 (값은 코드에 넣지 않음) ----------
 resource "aws_secretsmanager_secret" "erp" {
-  tags        = { Component = "storage" }
-  name        = "${local.name}/erp"
-  description = "ERP API 주소·키"
+  tags                    = { Component = "storage" }
+  name                    = "${local.name}/erp"
+  recovery_window_in_days = var.secret_recovery_window_days
+  description             = "ERP API 주소·키"
 }
 
 resource "aws_secretsmanager_secret" "central" {
-  tags        = { Component = "storage" }
-  name        = "${local.name}/central"
-  description = "중앙 배포 API 주소와 이 고객사의 키"
+  tags                    = { Component = "storage" }
+  name                    = "${local.name}/central"
+  recovery_window_in_days = var.secret_recovery_window_days
+  description             = "중앙 배포 API 주소와 이 고객사의 키"
 }
 
 resource "aws_secretsmanager_secret" "slack" {
-  tags        = { Component = "storage" }
-  name        = "${local.name}/slack"
-  description = "관측 경보용 Slack 웹훅 주소"
+  tags                    = { Component = "storage" }
+  name                    = "${local.name}/slack"
+  recovery_window_in_days = var.secret_recovery_window_days
+  description             = "관측 경보용 Slack 웹훅 주소"
 }
 
 resource "aws_secretsmanager_secret" "web_search" {
-  tags        = { Component = "storage" }
-  name        = "${local.name}/web-search"
-  description = "메타데이터 탐색용 웹 검색 API 키"
+  tags                    = { Component = "storage" }
+  name                    = "${local.name}/web-search"
+  recovery_window_in_days = var.secret_recovery_window_days
+  description             = "메타데이터 탐색용 웹 검색 API 키"
 }
 
 # Grafana 관리자 계정. 차트가 동기화마다 비밀번호를 새로 만들지 않도록 여기서 한 번 만든다.
@@ -61,9 +67,10 @@ resource "random_password" "grafana_admin" {
 }
 
 resource "aws_secretsmanager_secret" "grafana_admin" {
-  tags        = { Component = "storage" }
-  name        = "${local.name}/grafana-admin"
-  description = "Grafana 관리자 계정(admin-user, admin-password)"
+  tags                    = { Component = "storage" }
+  name                    = "${local.name}/grafana-admin"
+  recovery_window_in_days = var.secret_recovery_window_days
+  description             = "Grafana 관리자 계정(admin-user, admin-password)"
 }
 
 resource "aws_secretsmanager_secret_version" "grafana_admin" {

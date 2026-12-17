@@ -18,6 +18,8 @@ resource "aws_s3_bucket" "this" {
   # sbom은 CI 산출물이라 ci로 따로 잰다
   tags   = { Component = each.key == "sbom" ? "ci" : "storage" }
   bucket = each.value
+  # 객체(버전 포함)가 남아 있어도 destroy로 지운다. 사전 점검·1/23 삭제 때만 true
+  force_destroy = var.force_destroy_data
 }
 
 resource "aws_s3_bucket_public_access_block" "this" {

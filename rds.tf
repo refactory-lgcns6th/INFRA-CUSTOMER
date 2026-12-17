@@ -45,7 +45,8 @@ resource "aws_db_instance" "this" {
   backup_retention_period = 7
   deletion_protection     = var.db_deletion_protection
 
-  skip_final_snapshot       = false
+  # 사전 점검은 마지막 스냅샷을 남기지 않는다(같은 날 다시 만들면 이름이 겹치고, 남으면 요금이 나간다)
+  skip_final_snapshot       = var.db_skip_final_snapshot
   final_snapshot_identifier = "${local.name}-db-final"
   copy_tags_to_snapshot     = true
 

@@ -47,10 +47,11 @@ resource "aws_vpn_connection_route" "onprem" {
 
 # ---------- 터널 정보와 사전 공유 키 ----------
 resource "aws_secretsmanager_secret" "vpn" {
-  count       = var.enable_vpn ? 1 : 0
-  tags        = { Component = "vpn" }
-  name        = "${local.name}/vpn"
-  description = "Site-to-Site VPN 터널 주소와 사전 공유 키 (state에도 남음)"
+  count                   = var.enable_vpn ? 1 : 0
+  tags                    = { Component = "vpn" }
+  name                    = "${local.name}/vpn"
+  recovery_window_in_days = var.secret_recovery_window_days
+  description             = "Site-to-Site VPN 터널 주소와 사전 공유 키 (state에도 남음)"
 }
 
 resource "aws_secretsmanager_secret_version" "vpn" {
