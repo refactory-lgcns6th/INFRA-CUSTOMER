@@ -68,7 +68,7 @@ README "처음 시작하는 순서"를 날짜와 확인 항목으로 다시 묶�
 ## 7. 1/23(토): 정리
 
 - ☐ `envs/edu.tfvars`에 `db_deletion_protection = false`, `force_destroy_data = true` → (사람) apply.
-- ☐ Backup 보관소 잠금 때문에 복구 지점이 안 지워지면 README "지우기"를 본다.
+- ☐ Backup 보관소 잠금: `90_destroy.sh`가 맨 먼저 잠금을 확인하고, governance면 확인 질문 뒤 잠금 설정만 먼저 지운다(`terraform destroy -target`). compliance로 잠겼으면 멈춘다(README "지우기").
 - ☐ (사람) `AWS_PROFILE=bootcamp make precheck-destroy ENV=edu` → `make precheck-leftovers ENV=edu`.
 - ☐ (사람) 마지막에 bootstrap state 버킷을 비우고 지운다(`99_leftovers.sh`가 명령을 알려 준다).
 - ☐ 다음 날 Cost Explorer에서 비용이 0에 가까운지 본다.
