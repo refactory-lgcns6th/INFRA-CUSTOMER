@@ -1,0 +1,54 @@
+# 에이전트 역할(IRSA)로 Bedrock을 부른다.
+#   1) 허용한 모델: 애플리케이션 추론 프로필(Haiku 5.5)로 converse 1회 -> ALLOWED_OK
+#   2) 허용 안 한 모델: global.anthropic.claude-sonnet-5-5 -> AccessDenied 이면 DENIED_OK
+apiVersion: v1
+kind: Pod
+metadata:
+  name: precheck-bedrock
+  namespace: venfit-agent
+spec:
+  serviceAccountName: agent
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  volumes:
+    - name: tmp
+      emptyDir: {}
+  containers:
+    - name: aws
+      image: public.ecr.aws/aws-cli/aws-cli:2.44.2
+      command: ["/bin/sh", "-c"]
+      args:
+        - |
+          if aws bedrock-runtime converse --region __REGION__ --model-id "__BEDROCK_PROFILE_ARN__" \
+               --messages '[{"role":"user","content":[{"text":"Reply with OK."}]}]' \
+               --inference-config maxTokens=16 --query 'output.message.content[0].text' --output text; then
+            echo ALLOWED_OK
+          else
+            echo ALLOWED_FAIL
+          fi
+          if aws bedrock-runtime converse --region __REGION__ --model-id "global.anthropic.claude-sonnet-5-5" \
+               --messages '[{"role":"user","content":[{"text":"Reply with OK."}]}]' \
+               --inference-config maxTokens=16 2> /tmp/err; then
+            echo DENIED_FAIL
+          elif grep -q AccessDenied /tmp/err; then
+            echo DENIED_OK
+          else
+            cat /tmp/err; echo DENIED_UNKNOWN
+          fi
+      env:
+        - name: HOME
+          value: /tmp
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 50m, memory: 128Mi}
+        limits: {cpu: 500m, memory: 256Mi}

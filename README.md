@@ -28,38 +28,38 @@
 클러스터 안에서 도는 것(앱 매니페스트는 이 레포 밖, Argo CD로 배포): 웹·백엔드(React·Spring Boot), 에이전트(Python·LangGraph), ERP 어댑터(온프레미스와 통신하는 유일한 서비스), Redis(파드 1개, 영구 저장 없음), 웹 탐색, 동기화 작업(`mirror`), Jenkins, Argo CD, 관측(Fluent Bit·Loki·Grafana·Phoenix), 점검(Falco·Trivy Operator).
 테이블은 여기서 만들지 않는다. 사내 DB 스키마는 BE 레포 마이그레이션이 만든다.
 
-## 처음 시작하는 순서 (계정 권한 확인 뒤)
+## 처음 시작하는 순서
 
-날짜별 점검표는 [docs/runbook.md](docs/runbook.md), 신청서 v15와 맞춰 볼 사용량 표는 [docs/cost-check.md](docs/cost-check.md)에 있다.
+날짜별 점검표는 [docs/runbook.md](docs/runbook.md), 사전 점검(12/22)은 [docs/precheck.md](docs/precheck.md), 신청서 v15와 맞춰 볼 사용량 표는 [docs/cost-check.md](docs/cost-check.md)에 있다.
 
-1. 노트북에 교육용 계정 IAM 사용자를 프로필 `bootcamp`로 등록한다.
-2. bootstrap (로컬 state):
-   ```
-   cd bootstrap
-   terraform init
-   terraform apply -var aws_profile=bootcamp
-   # IAM 역할·OIDC 생성 권한이 없으면:
-   terraform apply -var aws_profile=bootcamp -var create_github_roles=false
-   ```
-3. GitHub 레포 설정 → Variables (역할이 만들어진 경우)
-   - 레포 변수: `AWS_REGION`, `TF_STATE_BUCKET`, `AWS_PLAN_ROLE_ARN`, `BUDGET_EMAILS`
-   - Environment `customer` 변수: `AWS_APPLY_ROLE_ARN`
-4. Bedrock 콘솔에서 Claude Haiku 5.5 사용 신청(Model access)을 한다.
-5. 본체 1차 (네트워크, VPN, 시연 온프레미스, 클러스터, RDS, 스케줄):
-   ```
-   cp backend.hcl.example backend.hcl
-   cp terraform.tfvars.example terraform.tfvars
-   terraform init -backend-config=backend.hcl
-   terraform apply
-   ```
-   IAM 역할을 만들 수 없는 계정이면 `enable_work_hours_schedule = false`(아래 "운영 시간" 참고).
-6. 본체 2차: `terraform.tfvars`에 `install_k8s_addons = true` → `terraform apply` (ALB 컨트롤러, External Secrets, EBS CSI, Argo CD, Jenkins)
-7. `terraform output kubeconfig_command`로 kubectl 연결.
-8. 비밀 값 넣기(콘솔이나 CLI): `venfit-customer-a/erp`(시연이면 아래 "벤핏(BE) 연결 값"), `central`, `web-search`
-9. VPN 터널 확인: VPC 콘솔 → Site-to-Site VPN 연결에서 터널 1이 UP인지 본다(근무시간에만, 시연 EC2가 켜져 있을 때).
-10. Billing 콘솔에서 비용 할당 태그 `Component`를 활성화한다(아래 "비용").
-11. 계정을 받으면 bootstrap보다 먼저: 온디맨드 vCPU 한도(16 이상), Spot vCPU 한도(12 이상), EIP 한도, a·b·c에서 t3.large를 띄울 수 있는지 확인한다(아래 "3개 영역 이중화"). `AWS_PROFILE=bootcamp scripts/preflight.sh`가 조회 명령만으로 한 번에 본다.
-12. 1/15(금) 18:00 노드가 0대가 된 뒤 `node_capacity_type = "ON_DEMAND"` → PR에서 plan 확인 → 사람이 apply(아래 "Spot → 온디맨드 전환"). 1/23에 전체 삭제한다.
+**사전 점검(개인 계정)과 본 배포(교육용 계정)는 같은 코드·같은 스크립트로 한다.** 환경마다 설정 파일만 다르다(예시만 커밋).
+
+| 환경 | tfvars | backend | 언제 |
+|---|---|---|---|
+| `precheck` | `envs/precheck.tfvars` | `backend.precheck.hcl` | 12/22 하루(만들고 같은 날 지움) |
+| `edu` | `envs/edu.tfvars` | `backend.edu.hcl` | 1/12 ~ 1/23 |
+
+```
+cp envs/<환경>.tfvars.example envs/<환경>.tfvars   # TODO(사람) 칸을 채운다
+export AWS_PROFILE=<프로필>
+make precheck-preflight  ENV=<환경>   # 00 조회만: 자격 증명, 한도, 영역, Bedrock, CLI
+make precheck-bootstrap  ENV=<환경>   # 10 state 버킷 + backend.<환경>.hcl
+make precheck-apply      ENV=<환경>   # 20 1차(클러스터) -> 2차(애드온) -> 다시 plan(변경 0)
+make precheck-verify     ENV=<환경>   # 30 노드·IRSA·네트워크·배포 경로·운영 확인
+make precheck-failover   ENV=<환경>   # 40 (선택) 장애 전환
+make precheck-permissions ENV=<환경>  # 80 실제로 쓴 권한 뽑기(destroy 전에)
+make precheck-destroy    ENV=<환경>   # 90 로드 밸런서·볼륨 먼저, 그다음 terraform destroy
+make precheck-leftovers  ENV=<환경>   # 99 남은 유료 자원 찾기
+```
+
+- 모든 스크립트는 시작할 때 프로필과 계정 ID를 보여 주고 "이 계정이 맞습니까?"를 묻는다. `DRY_RUN=1`을 붙이면 실행할 명령만 출력한다(AWS 접속 없음).
+- 교육용 계정에서 GitHub Actions로 plan·apply 하려면 bootstrap이 만든 역할을 GitHub 레포 변수에 넣는다: `AWS_REGION`, `TF_STATE_BUCKET`, `AWS_PLAN_ROLE_ARN`, `BUDGET_EMAILS`, Environment `customer`의 `AWS_APPLY_ROLE_ARN`. IAM 역할을 만들 수 없는 계정이면 bootstrap은 `-var create_github_roles=false`, 본체는 `enable_work_hours_schedule = false`(아래 "운영 시간").
+- apply 뒤에 사람이 할 일:
+  - Billing 콘솔에서 비용 할당 태그 `Component`를 활성화한다(아래 "비용").
+  - 비밀 값 넣기(콘솔이나 CLI): `venfit-customer-a/erp`(시연이면 아래 "벤핏(BE) 연결 값"), `central`, `web-search`, `slack`
+  - VPN 터널 확인: VPC 콘솔 → Site-to-Site VPN 연결에서 터널이 UP인지 본다(근무시간에만, 시연 EC2가 켜져 있을 때).
+- 1/15(금) 18:00 노드가 0대가 된 뒤 `node_capacity_type = "ON_DEMAND"` → PR에서 plan 확인 → 사람이 apply(아래 "Spot → 온디맨드 전환"). 1/23에 전체 삭제한다.
+- 모든 변수 설명은 `terraform.tfvars.example`과 `variables.tf`에 있다.
 
 ## 네임스페이스와 서비스 계정 (아키텍처 v2.0)
 
@@ -254,7 +254,7 @@ EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
 - 끄는 변수는 사전 점검이나 비용 절감 때만 쓴다. 본 배포는 기본값(켬) 그대로 둔다.
 - `terraform output ha_status`로 NAT 개수(3), RDS Multi-AZ(true), 노드 구매 방식·수(6), 노드 서브넷(영역마다 1개)을 확인한다.
 
-미리 확인 (계정을 받으면, `scripts/preflight.sh`)
+미리 확인 (계정을 받으면, `scripts/precheck/00_preflight.sh`)
 - 온디맨드 vCPU 한도 16 이상: 노드 6대 × 2 vCPU = 12 + 시연 EC2 2 = 14. Service Quotas의 "Running On-Demand Standard instances".
 - Spot vCPU 한도 12 이상: 노드 6대 × 2. "All Standard Spot Instance Requests".
 - EIP 한도(기본 5)가 NAT 3개 + 시연 EC2 1개를 담을 수 있는지.
@@ -264,7 +264,7 @@ EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
 
 - 1/12~1/15는 Spot(`t3.large`, `t3a.large`), 1/16~1/22는 온디맨드로 운영한다.
 - **구매 방식이 바뀌면 노드 그룹이 새로 만들어진다**(기존 노드를 지우고 교체). 그래서 노드가 0대인 때 바꾼다.
-  1. 1/15(금) 18:00 스케줄이 노드를 0대로 내린 뒤 `terraform.tfvars`에 `node_capacity_type = "ON_DEMAND"` → PR에서 plan 확인(노드 그룹 교체) → 사람이 main에서 apply.
+  1. 1/15(금) 18:00 스케줄이 노드를 0대로 내린 뒤 `envs/edu.tfvars`에 `node_capacity_type = "ON_DEMAND"` → PR에서 plan 확인(노드 그룹 교체) → 사람이 main에서 apply.
   2. 새 노드 그룹이 생기면 ASG 이름이 바뀐다. 스케줄(`aws_autoscaling_schedule`)도 같은 apply에서 새 ASG로 다시 걸린다. plan에 둘 다 나오는지 본다.
   3. 1/18(월) 08:50에 온디맨드 6대가 뜨는지 확인한다.
 - Spot을 못 얻은 영역이 있으면 6대가 고르게 나뉘지 않을 수 있다. `kubectl get nodes -L topology.kubernetes.io/zone`으로 본다.
@@ -345,7 +345,7 @@ PR마다 `terraform fmt`, `validate`, `tflint`와 보안 설정 검사(Trivy 0.7
 
 ## 지킬 것
 
-- `*.tfvars`, `backend.hcl`, `*.tfstate`는 커밋하지 않는다.
+- `*.tfvars`, `backend.hcl`·`backend.<환경>.hcl`, `*.tfstate`, `precheck-results/`는 커밋하지 않는다.
 - 비밀 값(ERP 키, 중앙 배포 API 키, 웹 검색 키)은 Secrets Manager에만 넣는다.
 - 에이전트는 ERP·메일·DB·웹을 직접 부르지 않는다. 권한은 백엔드 역할에만 준다.
 - 온프레미스(ERP·메일)로 가는 통신은 ERP 어댑터(`venfit-erp`)만 한다. 견적 메일도 ERP 어댑터가 고객사 메일 서버(SMTP)로 보낸다.

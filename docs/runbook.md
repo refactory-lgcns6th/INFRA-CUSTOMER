@@ -5,73 +5,70 @@ README "처음 시작하는 순서"를 날짜와 확인 항목으로 다시 묶�
 
 표시: ☐ 할 일, (사람) 콘솔·적용처럼 사람이 해야 하는 일
 
-## 0. 계정 받기 전 (지금)
+일정 (작업 지시 v6)
+- 12/22(화): 팀원 개인 계정에서 사전 점검 하루(만들고 같은 날 지움). [precheck.md](precheck.md)
+- 1/12(화): 교육용 계정에 본 배포. AWS 사용 기간 1/12~1/22
+- 1/15(금) 18:00 뒤: 노드 Spot → 온디맨드
+- 1/23(토): 전부 삭제
+
+그 전 개발과 E2E는 각자 노트북에서 docker compose로 한다(LLM은 팀 Claude API 키, 가상 고객사 데이터만).
+
+## 0. 지금 ~ 12/21: 준비
 
 - ☐ 이 레포, INFRA-CENTRAL, venfit-deploy의 main 자동 검사가 통과 상태인지 본다.
-- ☐ 노트북에 AWS CLI, Session Manager 플러그인, terraform(1.10 이상), kubectl을 설치한다.
+- ☐ 노트북에 terraform(1.10 이상), kubectl, helm, AWS CLI v2, Session Manager 플러그인, python3, make를 설치한다.
+- ☐ (사람) [precheck.md](precheck.md) "미리 할 일": 개인 계정 IAM 사용자·프로필, 한도 확인·증가 신청, Bedrock Haiku 5.5 사용 신청.
+- ☐ `make precheck-dry-run`으로 명령 순서를 한 번 읽어 본다(AWS 접속 없음).
 
-## 1. 계정을 받은 날 ~ 12/20: 사전 확인
+## 1. 12/22(화): 사전 점검 (개인 계정)
 
-- ☐ (사람) IAM 사용자 액세스 키를 프로필 `bootcamp`로 등록한다. 루트 계정 키는 쓰지 않는다.
-- ☐ `AWS_PROFILE=bootcamp scripts/preflight.sh` 를 돌린다. 조회만 한다.
-  - [실패]가 있으면 적용하지 않는다. 한도 부족은 Service Quotas에서 증가 신청(사람), 영역 문제는 `azs` 변경 PR.
-  - [직접 확인]의 `iam:CreateRole`이 거부면 bootstrap은 `create_github_roles=false`, 본체는 `enable_work_hours_schedule=false`(README "스케줄러 IAM 역할을 만들 수 없을 때").
-- ☐ (사람) Bedrock 콘솔 → Model access에서 Claude Haiku 5.5 사용 신청.
+[precheck.md](precheck.md) "당일 순서"를 그대로 따른다. 09:00 preflight → 09:30 apply → 11:00 verify → 14:00 failover → 16:00 permissions → 17:00 destroy·leftovers.
 
-## 2. bootstrap (계정당 한 번, 로컬 state)
+- ☐ 끝나면 `precheck-results/precheck/*.md`의 결과와 걸린 시간을 팀에 공유한다(계정 ID는 지우고).
+- ☐ 권한 목록 초안을 `docs/required-permissions.md`에 옮기는 PR.
+- ☐ FAIL로 드러난 코드 문제는 1/12 전에 PR로 고친다.
+- ☐ `99_leftovers.sh`가 "남은 유료 자원 없음"을 낼 때까지 정리한다. 다음 날 Cost Explorer를 본다.
 
-- ☐ (사람) `cd bootstrap && terraform init && terraform apply -var aws_profile=bootcamp`
-- ☐ 출력의 state 버킷 이름, plan·apply 역할 ARN을 적어 둔다(비밀 값 아님).
-- ☐ (사람) GitHub 레포 설정 → Variables
-  - 레포 변수: `AWS_REGION`, `TF_STATE_BUCKET`, `AWS_PLAN_ROLE_ARN`, `BUDGET_EMAILS`
-  - Environment `customer` 변수: `AWS_APPLY_ROLE_ARN`
-- ☐ 빈 PR(예: 문서 한 줄)을 올려 `plan` 작업이 돌고 성공하는지 본다.
+## 2. 교육용 계정을 받으면 ~ 1/11
 
-## 3. 본체 1차 (12/21 이전)
+- ☐ (사람) 교육용 계정 IAM 사용자 액세스 키를 프로필(예: `bootcamp`)로 등록한다.
+- ☐ `AWS_PROFILE=bootcamp make precheck-preflight ENV=edu`. [실패]가 있으면 적용하지 않는다.
+  - `iam:CreateRole`이 거부면 `envs/edu.tfvars`에 `enable_work_hours_schedule = false` 등(README "스케줄러 IAM 역할을 만들 수 없을 때"), `docs/required-permissions.md`로 권한을 요청한다.
+- ☐ (사람) Bedrock Haiku 5.5 사용 신청, 한도 증가 신청(온디맨드 16, Spot 12).
 
-- ☐ `terraform.tfvars`(커밋 안 함)를 `terraform.tfvars.example`에서 만든다. `install_k8s_addons = false`, `demo_ha = false`.
-- ☐ PR의 plan에서 만들어지는 수를 본다. 지워지는 자원이 없어야 한다.
-- ☐ (사람) main 병합 → Actions → terraform → **Run workflow**(apply).
-- ☐ `terraform output ha_status`: NAT 1개, RDS multi_az false, 노드 SPOT.
+## 3. 1/12(화): 본 배포
+
+- ☐ `cp envs/edu.tfvars.example envs/edu.tfvars`, TODO 칸 채우기.
+- ☐ `AWS_PROFILE=bootcamp make precheck-bootstrap ENV=edu` (GitHub 역할도 만든다. 권한이 없으면 README 2번의 `create_github_roles=false`).
+- ☐ (사람) GitHub 레포 변수: `AWS_REGION`, `TF_STATE_BUCKET`, `AWS_PLAN_ROLE_ARN`, `BUDGET_EMAILS`, Environment `customer`의 `AWS_APPLY_ROLE_ARN`.
+- ☐ `AWS_PROFILE=bootcamp make precheck-apply ENV=edu` (또는 main에서 Actions → terraform → Run workflow).
+- ☐ `terraform output ha_status`: NAT 3개, RDS multi_az true, 노드 SPOT 6대, 노드 서브넷 3개.
 - ☐ (사람) Billing 콘솔 → 비용 할당 태그에서 `Component` 활성화(첫 apply 직후).
+- ☐ `AWS_PROFILE=bootcamp SKIP_SCHEDULE=1 make precheck-verify ENV=edu` (스케줄은 저녁에 실제로 돈다).
 
-## 4. 본체 2차 (클러스터 도구)
+## 4. 1/12: 비밀 값과 배포 레포 연결
 
-- ☐ `install_k8s_addons = true` → plan 확인 → (사람) apply.
-- ☐ `terraform output kubeconfig_command`로 kubectl 연결. `kubectl get nodes`(근무시간에만 노드가 있다).
-- ☐ `kubectl get priorityclass venfit-business venfit-platform`, `kubectl get storageclass gp3`.
-
-## 5. 비밀 값과 연결
-
-- ☐ (사람) Secrets Manager에 값 넣기: `venfit-customer-a/erp`(시연이면 README "벤핏(BE) 연결 값"), `central`, `web-search`, `slack`.
-- ☐ 근무시간에 VPN 터널 1이 UP인지 본다(VPC 콘솔 → Site-to-Site VPN).
-- ☐ 시연 EC2 설치 로그 `/var/log/venfit-demo-onprem.log`(SSM 셸)에서 ERP 2종·Keycloak·메일 서버가 떴는지 본다.
-
-## 6. 배포 레포 연결 (venfit-deploy)
-
-- ☐ venfit-deploy `platform/overlays/customer-a/service-accounts.yaml`의 `ACCOUNT_ID`를 실제 계정 번호로 바꾸는 PR.
-- ☐ (사람) `kubectl apply -n argocd -f argocd/root.yaml` (처음 한 번만).
-- ☐ Argo CD 화면(`kubectl -n argocd port-forward ...`)에서 `platform` 앱이 Synced·Healthy인지 본다.
+- ☐ (사람) Secrets Manager에 값 넣기: `venfit-customer-a/erp`(README "벤핏(BE) 연결 값"), `central`, `web-search`, `slack`.
+- ☐ venfit-deploy `ACCOUNT_ID` 자리를 실제 계정 번호로 바꾸는 PR.
+- ☐ (사람) `kubectl apply -n argocd -f argocd/root.yaml` (venfit-deploy, 처음 한 번만). 사전 점검 시험 앱(`precheck-app`)이 남아 있으면 `kubectl -n argocd delete application precheck-app`.
 - ☐ `kubectl get secretstore -A`가 모두 Ready인지 본다.
 
-## 7. 운영 기간 (12/21 ~ 1/22)
+## 5. 운영 기간 (1/12 ~ 1/22)
 
-- ☐ 매일 아침: 노드·RDS·시연 EC2가 켜졌는지. 저녁: 꺼졌는지(스케줄).
-- ☐ (사람) 12/25, 1/1 아침: 노드 0대, RDS 중지(README "운영 시간").
-- ☐ 주 1회: Cost Explorer에서 `Component`별 비용, 예산 경보 메일 확인.
+- ☐ 매일 아침: 노드 6대·RDS·시연 EC2가 켜졌는지. 저녁: 꺼졌는지(스케줄).
+- ☐ 주 2회: Cost Explorer에서 `Component`별 비용, 예산 경보 메일 확인.
+- ☐ (사람) 1/12~1/16 중 장애 전환 시험(README "장애 전환 시험", `make precheck-failover ENV=edu`).
 
-## 8. 시연 주간 (1/19 ~ 1/22)
+## 6. 1/15(금) 18:00 뒤: Spot → 온디맨드
 
-켜는 날짜와 시각은 **미정**이다. 아래는 README에 적어 둔 1/19(월) 아침 기준.
+- ☐ 노드가 0대인지 본다.
+- ☐ `envs/edu.tfvars`에 `node_capacity_type = "ON_DEMAND"` → plan(노드 그룹 교체, ASG 스케줄 다시 걸림) → (사람) apply.
+- ☐ 1/18(월) 08:50에 온디맨드 6대가 뜨는지 본다.
 
-- ☐ RDS 상태가 "사용 가능"인지 본다(08:40 시작 뒤).
-- ☐ `demo_ha = true` PR → plan 확인(노드 그룹 교체, NAT 2개 추가, RDS multi_az) → (사람) apply. 30분 안팎.
-- ☐ `terraform output ha_status`: NAT 3개, RDS multi_az true, 노드 ON_DEMAND 6대.
-- ☐ (사람) 장애 시험: a 영역 노드 drain, RDS 강제 장애 조치, 남은 두 영역에서 화면·에이전트 확인 → uncordon.
+## 7. 1/23(토): 정리
 
-## 9. 정리 (1/23)
-
-- ☐ `db_deletion_protection = false` PR → (사람) apply.
-- ☐ (사람) 감사·CloudTrail 버킷 비우기(관리자 권한), Backup 복구 지점 처리(README "비용").
-- ☐ (사람) `terraform destroy`. 마지막에 bootstrap도 destroy(state 버킷은 비운 뒤).
-- ☐ Cost Explorer에서 다음 날 비용이 0에 가까운지 본다.
+- ☐ `envs/edu.tfvars`에 `db_deletion_protection = false`, `force_destroy_data = true` → (사람) apply.
+- ☐ Backup 보관소 잠금 때문에 복구 지점이 안 지워지면 README "지우기"를 본다.
+- ☐ (사람) `AWS_PROFILE=bootcamp make precheck-destroy ENV=edu` → `make precheck-leftovers ENV=edu`.
+- ☐ (사람) 마지막에 bootstrap state 버킷을 비우고 지운다(`99_leftovers.sh`가 명령을 알려 준다).
+- ☐ 다음 날 Cost Explorer에서 비용이 0에 가까운지 본다.

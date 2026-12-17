@@ -1,20 +1,35 @@
 #!/usr/bin/env bash
-# 계정 사전 확인 (12/20까지). 조회 명령만 쓴다: get, list, describe, simulate.
+# 00. 시작 전에 막힐 것을 미리 찾는다. 조회 명령만 쓴다: get, list, describe, simulate.
 # AWS 자원을 만들거나 바꾸지 않는다.
 #
-# 사용: AWS_PROFILE=bootcamp scripts/preflight.sh
-# 결과: 통과 / 실패 / 직접 확인. 실패가 하나라도 있으면 종료 코드 1.
-set -uo pipefail
+# 사용: AWS_PROFILE=<프로필> scripts/precheck/00_preflight.sh [--env precheck|edu] [--dry-run] [--yes]
+# 결과: 통과 / 실패 / 직접 확인. 실패가 하나라도 있으면 무엇을 할지 출력하고 종료 코드 1.
+# shellcheck source=scripts/precheck/lib.sh
+source "$(dirname "$0")/lib.sh"
+parse_args "$@"
+set +e   # 검사는 하나가 실패해도 끝까지 본다
 
-export AWS_PROFILE="${AWS_PROFILE:-bootcamp}"
-export AWS_REGION="${AWS_REGION:-ap-northeast-2}"
-export AWS_PAGER=""
 AZS="${AZS:-a b c}"
 NODE_TYPES="${NODE_TYPES:-t3.large t3a.large}"
 NEED_ONDEMAND_VCPU=16   # 1/16~1/22: 노드 6대 x 2 + 시연 EC2 2 = 14, 여유 포함 16
 NEED_SPOT_VCPU=12       # 1/12~1/15: Spot t3.large 6대 x 2
 NEED_EIP=4              # NAT 3개 + 시연 EC2 1개
 NEED_VPC=2              # 벤핏 VPC + 시연용 VPC
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  cat <<'EOF'
+[dry-run] 조회만 하는 검사 목록:
+  - terraform(1.10 이상), kubectl, helm, aws(v2), session-manager-plugin 설치·버전
+  - aws sts get-caller-identity (루트 키 거부)
+  - aws ec2 describe-availability-zones (a·b·c)
+  - aws ec2 describe-instance-type-offerings (t3.large, t3a.large)
+  - aws service-quotas list-service-quotas (온디맨드 16, Spot 12, EIP 4, VPC 2)
+  - aws ec2 describe-addresses / describe-vpcs
+  - aws iam simulate-principal-policy (15개 동작)
+  - aws bedrock list-inference-profiles (global.anthropic.claude-haiku-5-5)
+EOF
+  exit 0
+fi
 
 fails=0
 ok()    { printf '[통과] %s\n' "$*"; }
@@ -34,19 +49,34 @@ quota() { # $1 service-code, $2 JMESPath 조건
   printf '%s' "${v%%.*}"
 }
 
-echo "== 프로필 ${AWS_PROFILE}, 리전 ${AWS_REGION}"
 
-# 1. 자격 증명
-arn=$(aws sts get-caller-identity --query Arn --output text 2>/dev/null)
-if [ -z "$arn" ]; then
-  bad "자격 증명을 읽지 못했다. 'aws configure --profile ${AWS_PROFILE}'부터 한다."
-  exit 1
-fi
-account=$(printf '%s' "$arn" | cut -d: -f5)
-case "$arn" in
-  *:root) bad "루트 계정 자격 증명이다. IAM 사용자로 바꾼다." ;;
-  *) ok "자격 증명: ${arn%%/*}/... (계정 ${account})" ;;
+# 0. 필요한 CLI
+for c in terraform kubectl helm aws session-manager-plugin; do
+  if command -v "$c" >/dev/null 2>&1; then
+    case "$c" in
+      terraform) v=$(terraform version -json 2>/dev/null | "$PY" -c 'import json,sys;print(json.load(sys.stdin)["terraform_version"])' 2>/dev/null) ;;
+      kubectl) v=$(kubectl version --client -o json 2>/dev/null | "$PY" -c 'import json,sys;print(json.load(sys.stdin)["clientVersion"]["gitVersion"])' 2>/dev/null) ;;
+      helm) v=$(helm version --short 2>/dev/null) ;;
+      aws) v=$(aws --version 2>&1 | cut -d' ' -f1) ;;
+      session-manager-plugin) v=$(session-manager-plugin --version 2>/dev/null) ;;
+    esac
+    ok "${c} ${v:-버전 확인 실패}"
+  else
+    bad "${c} 없음. 설치한다(README \"팀원 접속\", docs/precheck.md)."
+  fi
+done
+tfv=$(terraform version -json 2>/dev/null | "$PY" -c 'import json,sys;print(json.load(sys.stdin)["terraform_version"])' 2>/dev/null)
+case "$tfv" in
+  1.[0-9].*|"") bad "terraform 1.10 이상이 필요하다(S3 잠금 파일 use_lockfile). 지금: ${tfv:-없음}" ;;
 esac
+case "$(aws --version 2>&1)" in aws-cli/2.*) ;; *) bad "AWS CLI v2가 필요하다" ;; esac
+
+# 1. 자격 증명(프로필·계정 확인)
+confirm_account
+arn=$(aws sts get-caller-identity --query Arn --output text 2>/dev/null)
+account="$ACCOUNT_ID"
+ok "자격 증명: ${arn%%/*}/... (계정 ${account})"
+if [ "$AWS_REGION" = "ap-northeast-2" ]; then ok "리전 ${AWS_REGION}"; else bad "리전이 ${AWS_REGION}이다. ap-northeast-2로 둔다."; fi
 
 # 2. 가용 영역
 for z in $AZS; do
@@ -77,7 +107,7 @@ done
 od=$(quota ec2 "contains(QuotaName, 'Running On-Demand Standard')")
 if [ -z "$od" ]; then check "온디맨드 vCPU 한도를 읽지 못했다. Service Quotas 콘솔에서 'Running On-Demand Standard instances'를 본다."
 elif [ "$od" -ge "$NEED_ONDEMAND_VCPU" ]; then ok "온디맨드 Standard vCPU 한도 ${od} (필요 ${NEED_ONDEMAND_VCPU})"
-else bad "온디맨드 Standard vCPU 한도 ${od} < ${NEED_ONDEMAND_VCPU}. 시연 주간 전에 한도 증가를 신청한다."; fi
+else bad "온디맨드 Standard vCPU 한도 ${od} < ${NEED_ONDEMAND_VCPU}. Service Quotas에서 한도 증가를 신청한다(며칠 걸릴 수 있다)."; fi
 
 sp=$(quota ec2 "contains(QuotaName, 'Standard') && contains(QuotaName, 'Spot')")
 if [ -z "$sp" ]; then check "Spot vCPU 한도를 읽지 못했다. Service Quotas 콘솔에서 'All Standard Spot Instance Requests'를 본다."
@@ -135,4 +165,7 @@ check "Bedrock 모델 사용 승인(Model access)은 조회로 알 수 없다. �
 
 echo
 if [ "$fails" -eq 0 ]; then echo "== 실패 없음. '직접 확인' 항목만 사람이 본다."
-else echo "== 실패 ${fails}개"; exit 1; fi
+else
+  echo "== 실패 ${fails}개. 위 [실패] 줄의 안내대로 고친 뒤 다시 돌린다. 고치기 전에는 10_bootstrap으로 넘어가지 않는다."
+  exit 1
+fi

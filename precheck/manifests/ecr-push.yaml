@@ -1,0 +1,65 @@
+# Jenkins 에이전트 서비스 계정(cicd:jenkins-push, IRSA)으로 ECR에 이미지를 올린다.
+#   init: aws-cli가 ECR 로그인 토큰으로 레지스트리 인증 파일을 만든다
+#   main: crane이 공개 busybox 이미지를 ECR backend 저장소에 복사한다(태그는 바뀌지 않는 IMMUTABLE)
+# Jenkins 작업(Jenkinsfile) 대신 같은 서비스 계정을 쓰는 파드로 확인한다.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: precheck-ecr-push
+  namespace: cicd
+spec:
+  serviceAccountName: jenkins-push
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  volumes:
+    - name: docker-config
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
+  initContainers:
+    - name: login
+      image: public.ecr.aws/aws-cli/aws-cli:2.44.2
+      command: ["/bin/sh", "-c"]
+      args:
+        - |
+          set -e
+          pw=$(aws ecr get-login-password --region __REGION__)
+          auth=$(printf 'AWS:%s' "$pw" | base64 | tr -d '\n')
+          printf '{"auths":{"%s":{"auth":"%s"}}}' "__ECR_REGISTRY__" "$auth" > /cfg/config.json
+      env:
+        - name: HOME
+          value: /tmp
+      volumeMounts:
+        - name: docker-config
+          mountPath: /cfg
+        - name: tmp
+          mountPath: /tmp
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 50m, memory: 128Mi}
+        limits: {cpu: 500m, memory: 256Mi}
+  containers:
+    - name: push
+      image: gcr.io/go-containerregistry/crane:v0.22.1
+      args: ["copy", "public.ecr.aws/docker/library/busybox:1.38.0", "__ECR_IMAGE__"]
+      env:
+        - name: DOCKER_CONFIG
+          value: /cfg
+      volumeMounts:
+        - name: docker-config
+          mountPath: /cfg
+          readOnly: true
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {cpu: 500m, memory: 256Mi}

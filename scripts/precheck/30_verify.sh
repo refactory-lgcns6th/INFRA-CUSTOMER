@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# 30. docs/precheck.md 2~6번을 확인한다. 항목마다 PASS/FAIL을 표로 출력하고 precheck-results/<환경>/verify.md 에 남긴다.
+#
+#   2. 노드 수·영역 분포·AMI·구매 방식, 애드온 상태
+#   3. IRSA: 비밀 값 가져오기(External Secrets), Bedrock Haiku 호출 1회, 허용 안 한 모델 거부
+#   4. 내부 ALB, VPN 터널, 시연 EC2 -> 내부 ALB(SSM Run Command), ERP 어댑터 자리 -> 시연 ERP
+#   5. Jenkins 컨트롤러, ECR 푸시(Jenkins 에이전트 서비스 계정), Argo CD로 테스트 앱 배포
+#   6. 스케줄 수동 실행(노드 0 -> 6, RDS·시연 EC2 중지 -> 시작), CloudTrail 기록, 예산
+#
+# 시험 매니페스트: precheck/manifests (공개 이미지만). 6번은 노드·RDS를 내렸다 올리므로 30분 넘게 걸린다.
+# 6번만 건너뛰려면 SKIP_SCHEDULE=1.
+#
+# 사용: AWS_PROFILE=<프로필> scripts/precheck/30_verify.sh [--env precheck|edu] [--dry-run] [--yes]
+# shellcheck source=scripts/precheck/lib.sh
+source "$(dirname "$0")/lib.sh"
+parse_args "$@"
+confirm_account
+set +e   # 검사는 하나가 실패해도 끝까지 본다
+
+M="${REPO_ROOT}/precheck/manifests"
+NS_WAIT="${NS_WAIT:-300s}"
+
+# 매니페스트를 자리 값으로 바꿔 적용한다
+apply_tmpl() { # $1 파일, 나머지 이름=값
+  local f="$1"; shift
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "[dry-run] kubectl apply -f ${f} ($*)"
+  else
+    render "$f" "$@" | kubectl apply -f -
+  fi
+}
+
+# 파드가 끝날 때까지 기다리고 로그를 돌려준다
+pod_logs() { # $1 네임스페이스, $2 파드, $3 컨테이너(선택)
+  if [ "$DRY_RUN" -eq 1 ]; then echo "[dry-run] kubectl -n $1 wait pod/$2 && kubectl -n $1 logs $2" >&2; echo "DRY_RUN"; return; fi
+  kubectl -n "$1" wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$2" --timeout="$NS_WAIT" >/dev/null 2>&1 \
+    || kubectl -n "$1" wait --for=jsonpath='{.status.phase}'=Failed "pod/$2" --timeout=5s >/dev/null 2>&1
+  kubectl -n "$1" logs "$2" ${3:+-c "$3"} 2>&1
+}
+
+dry_skip() { # dry-run이면 SKIP 기록 후 0
+  if [ "$DRY_RUN" -eq 1 ]; then result "$1" SKIP "dry-run"; return 0; fi
+  return 1
+}
+
+CLUSTER=$(tf_out cluster_name)
+REGION="$AWS_REGION"
+run aws eks update-kubeconfig --name "$CLUSTER" --region "$REGION"
+
+# ---------- 2. 노드·애드온 ----------
+log "2. 노드·애드온"
+if ! dry_skip "노드 6대·영역 분포"; then
+  kubectl get nodes -o json > "${RESULTS_DIR}/nodes.json"
+  summary=$("$PY" - "${RESULTS_DIR}/nodes.json" <<'PYEOF'
+import json, sys, collections
+items = json.load(open(sys.argv[1]))["items"]
+z = collections.Counter(n["metadata"]["labels"].get("topology.kubernetes.io/zone", "?") for n in items)
+cap = collections.Counter(n["metadata"]["labels"].get("eks.amazonaws.com/capacityType", "?") for n in items)
+os_ = collections.Counter(n["status"]["nodeInfo"]["osImage"] for n in items)
+ready = sum(1 for n in items for c in n["status"]["conditions"] if c["type"] == "Ready" and c["status"] == "True")
+print(len(items), ready, dict(z), dict(cap), dict(os_), sep="|")
+PYEOF
+)
+  IFS='|' read -r n ready zones caps oses <<< "$summary"
+  if [ "$n" = "6" ] && [ "$ready" = "6" ]; then result "노드 수" PASS "6대 Ready"; else result "노드 수" FAIL "${n}대, Ready ${ready}"; fi
+  if "$PY" -c "import ast,sys; z=ast.literal_eval(sys.argv[1]); sys.exit(0 if len(z)==3 and set(z.values())=={2} else 1)" "$zones"; then
+    result "영역 분포" PASS "$zones"; else result "영역 분포" FAIL "$zones (영역마다 2대가 아니다)"; fi
+  case "$oses" in *"Amazon Linux 2023"*) result "노드 AMI" PASS "$oses" ;; *) result "노드 AMI" FAIL "$oses" ;; esac
+  result "구매 방식" PASS "$caps (envs/${ENV_NAME}.tfvars node_capacity_type과 같은지 본다)"
+fi
+
+if ! dry_skip "EKS 애드온"; then
+  bad_addons=""
+  for a in $(aws eks list-addons --cluster-name "$CLUSTER" --query 'addons[]' --output text); do
+    st=$(aws eks describe-addon --cluster-name "$CLUSTER" --addon-name "$a" --query 'addon.status' --output text)
+    [ "$st" = "ACTIVE" ] || bad_addons="${bad_addons} ${a}=${st}"
+  done
+  if [ -z "$bad_addons" ]; then result "EKS 애드온" PASS "모두 ACTIVE"; else result "EKS 애드온" FAIL "$bad_addons"; fi
+  for d in kube-system/aws-load-balancer-controller external-secrets/external-secrets argocd/argo-cd-argocd-server; do
+    if kubectl -n "${d%%/*}" rollout status "deploy/${d#*/}" --timeout=120s >/dev/null 2>&1; then result "배포 ${d}" PASS "준비됨"
+    else result "배포 ${d}" FAIL "준비 안 됨: kubectl -n ${d%%/*} describe deploy ${d#*/}"; fi
+  done
+  if kubectl -n cicd rollout status statefulset/jenkins --timeout=300s >/dev/null 2>&1; then result "Jenkins 컨트롤러" PASS "준비됨"
+  else result "Jenkins 컨트롤러" FAIL "kubectl -n cicd describe pod jenkins-0 (볼륨 영역, 이미지 받기)"; fi
+fi
+
+# ---------- 3. IRSA ----------
+log "3. IRSA"
+AGENT_ROLE=$(tf_out_key irsa_role_arns agent)
+APP_READER=$(tf_out_key secret_reader_role_arns venfit-app)
+HAIKU_PROFILE=$(tf_out_key bedrock_app_profile_arns anthropic.claude-haiku-5-5)
+apply_tmpl "$M/namespaces.yaml" "AGENT_ROLE_ARN=${AGENT_ROLE}" "SECRET_READER_APP_ROLE_ARN=${APP_READER}"
+
+# 비밀 값 central에 시험 값이 없으면 넣는다(값이 이미 있으면 건드리지 않는다)
+if [ "$DRY_RUN" -eq 1 ]; then
+  run aws secretsmanager put-secret-value --secret-id "${NAME_PREFIX}/central" --secret-string '{"precheck":"1"}'
+elif ! aws secretsmanager get-secret-value --secret-id "${NAME_PREFIX}/central" >/dev/null 2>&1; then
+  aws secretsmanager put-secret-value --secret-id "${NAME_PREFIX}/central" --secret-string '{"precheck":"1"}' >/dev/null
+fi
+apply_tmpl "$M/external-secret.yaml" "REGION=${REGION}" "NAME_PREFIX=${NAME_PREFIX}"
+if ! dry_skip "External Secrets"; then
+  if kubectl -n venfit-app wait externalsecret/precheck-central --for=condition=Ready --timeout=120s >/dev/null 2>&1 \
+     && kubectl -n venfit-app get secret precheck-central >/dev/null 2>&1; then
+    result "External Secrets(secret-reader)" PASS "Secret precheck-central 생성"
+  else result "External Secrets(secret-reader)" FAIL "kubectl -n venfit-app describe externalsecret precheck-central"; fi
+fi
+
+apply_tmpl "$M/bedrock-test.yaml" "REGION=${REGION}" "BEDROCK_PROFILE_ARN=${HAIKU_PROFILE}"
+if ! dry_skip "Bedrock"; then
+  out=$(pod_logs venfit-agent precheck-bedrock)
+  echo "$out" > "${RESULTS_DIR}/bedrock.log"
+  case "$out" in *ALLOWED_OK*) result "Bedrock Haiku 호출" PASS "에이전트 역할로 1회" ;; *) result "Bedrock Haiku 호출" FAIL "${RESULTS_DIR}/bedrock.log (모델 사용 신청, IAM)" ;; esac
+  case "$out" in *DENIED_OK*) result "허용 안 한 모델 거부" PASS "Sonnet 5.5 AccessDenied" ;; *) result "허용 안 한 모델 거부" FAIL "${RESULTS_DIR}/bedrock.log" ;; esac
+fi
+
+# ---------- 4. 네트워크 ----------
+log "4. 네트워크"
+VPN_ID=$(tf_out vpn_connection_id)
+if ! dry_skip "VPN 터널"; then
+  up=$(aws ec2 describe-vpn-connections --vpn-connection-ids "$VPN_ID" --query "length(VpnConnections[0].VgwTelemetry[?Status=='UP'])" --output text)
+  if [ "$up" = "2" ]; then result "VPN 터널" PASS "2개 UP"
+  elif [ "$up" = "1" ]; then result "VPN 터널" FAIL "1개만 UP (strongSwan은 터널 1만 쓸 수 있다: 시연 EC2 /var/log/venfit-demo-onprem.log)"
+  else result "VPN 터널" FAIL "UP ${up:-0}개: 시연 EC2가 켜져 있는지, /var/log/venfit-demo-onprem.log"; fi
+fi
+
+DODAM=$(tf_out_key demo_onprem_endpoints dodam_erp)
+VDF=$(tf_out_key demo_onprem_endpoints vdf_erp)
+apply_tmpl "$M/erp-reach.yaml" "DODAM_ERP_URL=${DODAM}" "VDF_ERP_URL=${VDF}"
+if ! dry_skip "ERP 어댑터 -> 시연 ERP"; then
+  out=$(pod_logs venfit-erp precheck-erp-reach)
+  if [ "$(grep -c REACH_OK <<< "$out")" = "2" ]; then result "venfit-erp -> 시연 ERP 2종" PASS "VPN 너머 응답"
+  else result "venfit-erp -> 시연 ERP 2종" FAIL "$(tr '\n' ' ' <<< "$out")"; fi
+fi
+
+# ---------- 5. 배포 경로 ----------
+log "5. 배포 경로"
+REG="${ACCOUNT_ID}.dkr.ecr.${REGION}.amazonaws.com"
+IMAGE="${REG}/${NAME_PREFIX}/backend:precheck-$(date +%Y%m%d%H%M%S)"
+apply_tmpl "$M/ecr-push.yaml" "REGION=${REGION}" "ECR_REGISTRY=${REG}" "ECR_IMAGE=${IMAGE}"
+if ! dry_skip "ECR 푸시"; then
+  out=$(pod_logs cicd precheck-ecr-push push)
+  echo "$out" > "${RESULTS_DIR}/ecr-push.log"
+  if aws ecr describe-images --repository-name "${NAME_PREFIX}/backend" --image-ids "imageTag=${IMAGE##*:}" >/dev/null 2>&1; then
+    result "ECR 푸시(jenkins-push IRSA)" PASS "${IMAGE##*/}"
+  else result "ECR 푸시(jenkins-push IRSA)" FAIL "${RESULTS_DIR}/ecr-push.log, kubectl -n cicd logs precheck-ecr-push -c login"; fi
+fi
+
+apply_tmpl "$M/argocd-application.yaml" "ECR_IMAGE=${IMAGE}"
+ALB=""
+if ! dry_skip "Argo CD 배포"; then
+  for _ in $(seq 1 30); do
+    h=$(kubectl -n argocd get application precheck-app -o jsonpath='{.status.health.status}' 2>/dev/null)
+    [ "$h" = "Healthy" ] && break; sleep 10
+  done
+  if [ "$h" = "Healthy" ]; then result "Argo CD 테스트 앱" PASS "Healthy (ECR 이미지)"
+  else result "Argo CD 테스트 앱" FAIL "상태 ${h:-없음}: kubectl -n argocd describe application precheck-app"; fi
+  for _ in $(seq 1 30); do
+    ALB=$(kubectl -n precheck-app get ingress precheck-app -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null)
+    [ -n "$ALB" ] && break; sleep 10
+  done
+  scheme=$(aws elbv2 describe-load-balancers --query "LoadBalancers[?DNSName=='${ALB}'].Scheme | [0]" --output text 2>/dev/null)
+  if [ "$scheme" = "internal" ]; then result "내부 ALB" PASS "$ALB"
+  else result "내부 ALB" FAIL "Ingress 주소 ${ALB:-없음}, scheme ${scheme}: kubectl -n kube-system logs deploy/aws-load-balancer-controller"; fi
+fi
+
+DEMO_ID=$(tf_out demo_onprem_instance_id)
+if ! dry_skip "시연 EC2 -> 내부 ALB"; then
+  cid=$(aws ssm send-command --instance-ids "$DEMO_ID" --document-name AWS-RunShellScript \
+        --parameters "commands=[\"curl -s -o /dev/null -w %{http_code} --max-time 10 http://${ALB}/\"]" \
+        --query 'Command.CommandId' --output text)
+  sleep 15
+  code=$(aws ssm get-command-invocation --command-id "$cid" --instance-id "$DEMO_ID" --query 'StandardOutputContent' --output text 2>/dev/null)
+  if [ "$code" = "200" ]; then result "시연 EC2 -> VPN -> 내부 ALB" PASS "HTTP 200"
+  else result "시연 EC2 -> VPN -> 내부 ALB" FAIL "응답 ${code:-없음} (SSM 에이전트, VPN, ALB 보안 그룹)"; fi
+  ping=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=${DEMO_ID}" --query 'InstanceInformationList[0].PingStatus' --output text)
+  if [ "$ping" = "Online" ]; then
+    result "SSM 접속(포트 포워딩 전제)" PASS "시연 EC2 Online"
+  else result "SSM 접속(포트 포워딩 전제)" FAIL "SSM 에이전트·인스턴스 역할"; fi
+fi
+
+# ---------- 6. 운영 ----------
+log "6. 운영"
+if ! dry_skip "CloudTrail"; then
+  me=$(aws sts get-caller-identity --query Arn --output text)
+  cnt=$(aws cloudtrail lookup-events --max-results 5 --lookup-attributes "AttributeKey=Username,AttributeValue=${me##*/}" --query 'length(Events)' --output text 2>/dev/null)
+  if [ "${cnt:-0}" -gt 0 ]; then result "CloudTrail 기록" PASS "내 호출 ${cnt}건 이상"; else result "CloudTrail 기록" FAIL "lookup-events 0건(15분쯤 늦을 수 있다)"; fi
+  if aws budgets describe-budget --account-id "$ACCOUNT_ID" --budget-name "${NAME_PREFIX}-monthly" >/dev/null 2>&1; then
+    result "예산" PASS "${NAME_PREFIX}-monthly 있음(알림 메일은 budget_emails로 확인)"
+  else result "예산" FAIL "예산이 없다"; fi
+fi
+
+ASG=$(tf_out node_asg_name)
+DB=$(tf_out db_instance_identifier)
+if [ "${SKIP_SCHEDULE:-0}" = "1" ]; then
+  result "스케줄 수동 실행" SKIP "SKIP_SCHEDULE=1"
+else
+  log "스케줄과 같은 동작을 손으로: 노드 0 -> 6, RDS·시연 EC2 중지 -> 시작 (30분 넘게 걸린다)"
+  confirm "노드를 0대로 내리고 RDS·시연 EC2를 멈췄다가 다시 켠다."
+  run aws autoscaling set-desired-capacity --auto-scaling-group-name "$ASG" --desired-capacity 0
+  run aws rds stop-db-instance --db-instance-identifier "$DB"
+  run aws ec2 stop-instances --instance-ids "$DEMO_ID"
+  if ! dry_skip "스케줄 수동 실행"; then
+    for _ in $(seq 1 90); do
+      [ "$(aws rds describe-db-instances --db-instance-identifier "$DB" --query 'DBInstances[0].DBInstanceStatus' --output text)" = "stopped" ] && break
+      sleep 30
+    done
+    aws ec2 wait instance-stopped --instance-ids "$DEMO_ID"
+    aws rds start-db-instance --db-instance-identifier "$DB" >/dev/null
+    aws ec2 start-instances --instance-ids "$DEMO_ID" >/dev/null
+    aws autoscaling set-desired-capacity --auto-scaling-group-name "$ASG" --desired-capacity 6
+    aws rds wait db-instance-available --db-instance-identifier "$DB"
+    aws ec2 wait instance-running --instance-ids "$DEMO_ID"
+    for _ in $(seq 1 40); do
+      r=$(kubectl get nodes --no-headers 2>/dev/null | grep -c ' Ready')
+      [ "$r" = "6" ] && break; sleep 30
+    done
+    if [ "$r" = "6" ]; then result "스케줄 수동 실행" PASS "노드 0->6, RDS·시연 EC2 중지->시작"
+    else result "스케줄 수동 실행" FAIL "Ready 노드 ${r}대"; fi
+  fi
+fi
+
+write_results "verify.md"
+[ "$FAILS" -eq 0 ] || { log "FAIL ${FAILS}개. docs/precheck.md \"FAIL이 나면\"을 본다."; exit 1; }

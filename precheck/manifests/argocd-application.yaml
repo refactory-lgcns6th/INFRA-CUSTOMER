@@ -1,0 +1,26 @@
+# Argo CD가 이 레포 main의 precheck/manifests/argocd-app 을 배포한다. 이미지는 ECR에 올린 것으로 바꾼다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: precheck-app
+  namespace: argocd
+  # Application을 지우면 만든 자원(내부 ALB 포함)도 함께 지운다(90_destroy.sh)
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/refactory-lgcns6th/INFRA-CUSTOMER.git
+    targetRevision: main
+    path: precheck/manifests/argocd-app
+    kustomize:
+      images:
+        - precheck-app=__ECR_IMAGE__
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: precheck-app
+  syncPolicy:
+    automated:
+      prune: true
+    syncOptions:
+      - CreateNamespace=true

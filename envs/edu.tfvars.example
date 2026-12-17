@@ -1,0 +1,25 @@
+# 본 배포(1/12, 교육용 계정 = 고객사 A). 복사해서 envs/edu.tfvars 로 쓴다(커밋하지 않음).
+#   cp envs/edu.tfvars.example envs/edu.tfvars
+
+# TODO(사람): 교육용 계정 IAM 사용자 프로필 이름(aws configure --profile bootcamp)
+aws_profile = "TODO(사람)"
+
+# TODO(사람): 예산 알림 메일(팀 공용 메일 권장)
+budget_emails = ["TODO(사람)"]
+
+# TODO(사람): kubectl 접속을 허용할 팀 공인 IP 목록(각 /32). https://checkip.amazonaws.com
+eks_public_endpoint_cidrs = ["TODO(사람)/32"]
+
+budget_limit_usd   = 240 # 신청서 v15 239.30 USD
+install_k8s_addons = true
+
+# 1/12~1/15 SPOT. 1/15(금) 18:00 노드가 0대가 된 뒤 ON_DEMAND로 바꿔 apply (README "Spot → 온디맨드 전환")
+node_capacity_type = "SPOT"
+
+# 교육용 계정에서 IAM 역할·탐지기를 만들 수 없으면 끈다(00_preflight.sh, docs/required-permissions.md)
+# enable_work_hours_schedule = false
+# enable_guardduty           = false
+
+# 1/23 지우기 직전에만 바꾼다(PR -> apply -> 90_destroy.sh)
+# db_deletion_protection = false
+# force_destroy_data     = true
