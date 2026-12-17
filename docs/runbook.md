@@ -15,14 +15,14 @@ README "처음 시작하는 순서"를 날짜와 확인 항목으로 다시 묶�
 
 ## 0. 지금 ~ 12/21: 준비
 
-- ☐ 이 레포, INFRA-CENTRAL, venfit-deploy의 main 자동 검사가 통과 상태인지 본다.
+- ☐ 이 레포, venfit-infra-central, venfit-deploy의 main 자동 검사가 통과 상태인지 본다.
 - ☐ 노트북에 terraform(1.10 이상), kubectl, helm, AWS CLI v2, Session Manager 플러그인, python3, make를 설치한다.
 - ☐ (사람) [precheck.md](precheck.md) "미리 할 일": 개인 계정 IAM 사용자·프로필, 한도 확인·증가 신청, Bedrock Haiku 5.5 사용 신청.
 - ☐ `make precheck-dry-run`으로 명령 순서를 한 번 읽어 본다(AWS 접속 없음).
 
 ## 1. 12/22(화): 사전 점검 (개인 계정)
 
-[precheck.md](precheck.md) "당일 순서"를 그대로 따른다. 09:00 고객사(preflight → apply → verify) → 13:00 중앙(INFRA-CENTRAL, 같은 계정) → 15:00 둘을 함께 띄운 채 연결 시험(`make precheck-link`) → 16:00 두 레포 권한 목록 → 17:00 두 레포 destroy·leftovers. 장애 전환은 이날 하지 않는다(1/12~1/16 교육용 계정).
+[precheck.md](precheck.md) "당일 순서"를 그대로 따른다. 09:00 고객사(preflight → apply → verify) → 13:00 중앙(venfit-infra-central, 같은 계정) → 15:00 둘을 함께 띄운 채 연결 시험(`make precheck-link`) → 16:00 두 레포 권한 목록 → 17:00 두 레포 destroy·leftovers. 장애 전환은 이날 하지 않는다(1/12~1/16 교육용 계정).
 
 - ☐ 끝나면 `precheck-results/precheck/*.md`의 결과와 걸린 시간을 팀에 공유한다(계정 ID는 지우고).
 - ☐ 권한 목록 초안을 `docs/required-permissions.md`에 옮기는 PR.

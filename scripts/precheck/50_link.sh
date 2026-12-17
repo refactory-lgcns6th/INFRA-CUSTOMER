@@ -4,7 +4,7 @@
 #   → KMS 공개 키(ECDSA P-256)로 서명 확인(payload를 바꾸면 실패해야 통과) → 신호 POST(금지 필드 400, 정상 1건 202)
 #
 # 두 레포는 서로 참조하지 않는다. 중앙 값은 실행할 때 입력받는다(환경 변수, 없으면 물어본다).
-#   CENTRAL_API_URL         중앙 배포 API 주소(INFRA-CENTRAL terraform output distribution_api_url)
+#   CENTRAL_API_URL         중앙 배포 API 주소(venfit-infra-central terraform output distribution_api_url)
 #   CENTRAL_CUSTOMER_ID     중앙에 등록한 고객사 ID
 #   CENTRAL_CUSTOMER_KEY    고객사 키(화면에 보이지 않게 입력받는다)
 #   CENTRAL_PUBLIC_KEY_PEM  서명 공개 키 PEM 파일 경로

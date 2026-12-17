@@ -10,7 +10,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/refactory-lgcns6th/INFRA-CUSTOMER.git
+    repoURL: https://github.com/refactory-lgcns6th/venfit-infra-customer.git
     targetRevision: main
     path: precheck/manifests/argocd-app
     kustomize:

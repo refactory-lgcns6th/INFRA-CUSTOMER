@@ -60,7 +60,7 @@
 | 09:15 | `make precheck-bootstrap` | **사전 점검 추적·Access Analyzer 역할 먼저**, 그다음 state 버킷, `backend.precheck.hcl` | |
 | 09:30 | `make precheck-apply` | 1차(클러스터) → 2차(애드온) → 다시 plan(변경 0). 약 1시간. 시각은 `precheck-results/precheck/apply-times.md` | 1 |
 | 10:40 | `make precheck-verify` | 노드·애드온, IRSA·Bedrock, VPN·ALB·ERP, ECR 푸시·Argo CD, CloudTrail·예산, 스케줄 수동(30분 넘게) | 2~6 |
-| 13:00 | (INFRA-CENTRAL) `make precheck-preflight` → `bootstrap` → `apply` → `verify` | 중앙을 **같은 계정**에 만들고 확인. 고객사는 그대로 둔다. 중앙 `docs/precheck.md` | |
+| 13:00 | (venfit-infra-central) `make precheck-preflight` → `bootstrap` → `apply` → `verify` | 중앙을 **같은 계정**에 만들고 확인. 고객사는 그대로 둔다. 중앙 `docs/precheck.md` | |
 | 15:00 | `LINK_ENV=<중앙 레포>/precheck-results/precheck/link.env make precheck-link` | 둘을 함께 띄운 채 연결 시험: 고객사 파드에서 중앙 배포 API 호출 → manifest 받기 → KMS 공개 키로 서명 확인, 신호 1건 POST | 7 |
 | 16:00 | 두 레포 `make precheck-permissions` | 각 레포가 bootstrap에서 만든 사전 점검 추적·역할로 실제 쓴 권한 뽑기(입력 값 없음, 추적을 지우기 전에) | |
 | 17:00 | 두 레포 `make precheck-destroy` → `make precheck-leftovers` | 둘 다 지운다. leftovers가 사전 점검 추적·역할도 지운다. 고객사: 로드 밸런서·볼륨 먼저, `terraform destroy`. 중앙: `terraform destroy`(서명 KMS 키는 7일 삭제 대기). 남은 유료 자원 찾기 | 8 |

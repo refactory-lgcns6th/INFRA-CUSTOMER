@@ -14,7 +14,7 @@
 locals {
   demo_mail_ports = { smtp = 1025, api = 8025 } # Mailpit 기본 포트(SMTP, 웹 화면·API)
 
-  # 이미지가 정해진 회사와, test-repo에서 빌드할 회사
+  # 이미지가 정해진 회사와, venfit-mock-erp에서 빌드할 회사
   demo_erp_image_companies = { for k, img in var.demo_erp_images : k => { image = img, port = var.demo_erp_ports[k] } if img != "" }
   demo_erp_build_companies = sort([for k, img in var.demo_erp_images : k if img == ""])
 

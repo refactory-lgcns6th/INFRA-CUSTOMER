@@ -1,10 +1,10 @@
-# INFRA-CUSTOMER
+# venfit-infra-customer
 
 **사내 설치형 벤핏** 인프라(Terraform). 벤핏은 SaaS가 아니라 고객사 AWS 계정에 설치하는 제품이다.
 프로젝트에서는 교육용 AWS 계정을 **고객사 A**로 보고 설치한다(서울 리전, 가용 영역 a·b·c). 기준 문서는 **클라우드 아키텍처 v2.4, 사용 신청서 v15(239.30 USD), 작업 지시 v6(2026-12-17)**이다. AWS는 **1/12~1/22에만** 쓰고 1/23에 전부 지운다.
 
 - 거래 내용은 고객사 밖으로 나가지 않는다. 중앙에는 관리자가 승인한 신호(사업자번호, 품목)만 올라간다.
-- 벤핏 중앙 서버 인프라는 [INFRA-CENTRAL](https://github.com/refactory-lgcns6th/INFRA-CENTRAL)에 있고, 두 레포는 서로 참조하지 않는다. 연결은 항상 고객사가 먼저 중앙 배포 API(HTTPS)를 부르는 것뿐이다.
+- 벤핏 중앙 서버 인프라는 [venfit-infra-central](https://github.com/refactory-lgcns6th/venfit-infra-central)에 있고, 두 레포는 서로 참조하지 않는다. 연결은 항상 고객사가 먼저 중앙 배포 API(HTTPS)를 부르는 것뿐이다.
 - 입구는 **내부 ALB 하나**다. 사용자는 사내망에서 VPN을 거쳐 들어온다. 고객사 ERP와 회사 SSO는 온프레미스에 있고 Site-to-Site VPN으로 잇는다.
 
 ## 만드는 것
@@ -180,7 +180,7 @@ make precheck-leftovers  ENV=<환경>   # 99 사전 점검 추적·역할 지우
 - strongSwan: 회사 VPN 장비. EIP가 회사 VPN 장비의 고정 공인 IP 역할을 한다.
 - 가상 고객사 ERP 2종: 도담(`dodam`), VDF(`vdf`). **벤핏 하나가 ERP 연동 설정만 바꿔 도담과 VDF를 차례로 시험한다**(벤핏을 두 번 설치하지 않는다).
   - `demo_erp_images`에 이미지를 넣은 회사는 그 이미지를 `demo_erp_ports` 포트로 띄운다.
-  - 비워 둔 회사는 [test-repo](https://github.com/refactory-lgcns6th/test-repo) `mock_companies`(`demo_erp_git_ref` 커밋)에서 그 회사 서비스만 빌드해 띄운다(`demo_erp_seed_data = true`면 시연 데이터 포함).
+  - 비워 둔 회사는 [venfit-mock-erp](https://github.com/refactory-lgcns6th/venfit-mock-erp) `mock_companies`(`demo_erp_git_ref` 커밋)에서 그 회사 서비스만 빌드해 띄운다(`demo_erp_seed_data = true`면 시연 데이터 포함).
 - Keycloak: 회사 SSO (`keycloak_image`, 기본 26.8.2, `start-dev`).
 - 메일 서버: 회사 메일 (`mail_server_image`, 기본 Mailpit v1.35.1). SMTP 1025, 조회 API·웹 화면 8025. 견적 메일은 ERP 어댑터가 VPN 너머 이 서버로 보낸다(SES 없음).
 
@@ -303,7 +303,7 @@ EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
 - Environment `customer`: main 브랜치에서만 배포 가능. apply 역할은 이 Environment에서만 쓸 수 있다(OIDC 조건).
 - apply는 main 병합 후 Actions → terraform → **Run workflow**를 직접 눌렀을 때만 돈다.
 - **main에는 자동 검사 `check (.)`, `check (bootstrap)`, `security`(보안 설정 검사)가 필수로 걸려 있다**(2026-12-16). 통과하지 않은 PR은 병합할 수 없다. 공개 레포라 무료 요금제에서도 걸 수 있다. 리뷰 승인 필수와 Environment 승인자 지정은 아직 걸지 않았다.
-- 배포 레포 venfit-deploy와 INFRA-CENTRAL도 main에 자동 검사가 필수로 걸려 있다.
+- 배포 레포 venfit-deploy와 venfit-infra-central도 main에 자동 검사가 필수로 걸려 있다.
 
 ## 계정 연결 전에도 되는 것
 
