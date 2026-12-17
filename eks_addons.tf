@@ -80,6 +80,27 @@ resource "kubernetes_storage_class_v1" "gp3" {
   depends_on = [aws_eks_addon.ebs_csi]
 }
 
+# Jenkins 볼륨 전용: 비용을 Component = ci로 따로 잰다
+resource "kubernetes_storage_class_v1" "gp3_ci" {
+  count = var.install_k8s_addons ? 1 : 0
+
+  metadata {
+    name = "gp3-ci"
+  }
+
+  storage_provisioner    = "ebs.csi.aws.com"
+  reclaim_policy         = "Delete"
+  volume_binding_mode    = "WaitForFirstConsumer"
+  allow_volume_expansion = true
+  parameters = {
+    type               = "gp3"
+    encrypted          = "true"
+    tagSpecification_1 = "Component=ci"
+  }
+
+  depends_on = [aws_eks_addon.ebs_csi]
+}
+
 # ---------- Argo CD (GitOps) ----------
 # 화면은 ClusterIP로만 둔다. 접속은 port-forward 등(README). 로그인 설정은 이번 범위 밖
 resource "helm_release" "argocd" {
@@ -111,7 +132,7 @@ resource "helm_release" "argocd" {
 # - 컨트롤러·에이전트 모두 PriorityClass venfit-platform
 # - 업무 파드(라벨 venfit.io/tier = business)가 있는 노드는 피한다(podAntiAffinity, 가능하면).
 #   업무 파드에 이 라벨을 다는 것은 앱 배포 설정(venfit-deploy) 몫이다(README "앱 팀에 전달할 것").
-# - 컨트롤러 볼륨(gp3 10Gi)은 처음 만든 영역에 묶인다. 컨트롤러는 그 영역 노드에만 뜬다.
+# - 컨트롤러 볼륨(gp3-ci 10Gi)은 처음 만든 영역에 묶인다. 컨트롤러는 그 영역 노드에만 뜬다.
 locals {
   jenkins_avoid_business = {
     podAntiAffinity = {
@@ -163,7 +184,7 @@ resource "helm_release" "jenkins" {
   }
   set {
     name  = "persistence.storageClass"
-    value = kubernetes_storage_class_v1.gp3[0].metadata[0].name
+    value = kubernetes_storage_class_v1.gp3_ci[0].metadata[0].name
   }
   set {
     name  = "persistence.size"

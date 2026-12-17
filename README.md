@@ -1,7 +1,7 @@
 # INFRA-CUSTOMER
 
 **사내 설치형 벤핏** 인프라(Terraform). 벤핏은 SaaS가 아니라 고객사 AWS 계정에 설치하는 제품이다.
-프로젝트에서는 교육용 AWS 계정을 **고객사 A**로 보고 설치한다(서울 리전, 가용 영역 a·b·c). 기준 문서는 **클라우드 아키텍처 v2.4와 사용 신청서 v10(400.94 USD)**이다.
+프로젝트에서는 교육용 AWS 계정을 **고객사 A**로 보고 설치한다(서울 리전, 가용 영역 a·b·c). 기준 문서는 **클라우드 아키텍처 v2.4, 사용 신청서 v15(239.30 USD), 작업 지시 v6(2026-12-17)**이다. AWS는 **1/12~1/22에만** 쓰고 1/23에 전부 지운다.
 
 - 거래 내용은 고객사 밖으로 나가지 않는다. 중앙에는 관리자가 승인한 신호(사업자번호, 품목)만 올라간다.
 - 벤핏 중앙 서버 인프라는 [INFRA-CENTRAL](https://github.com/refactory-lgcns6th/INFRA-CENTRAL)에 있고, 두 레포는 서로 참조하지 않는다. 연결은 항상 고객사가 먼저 중앙 배포 API(HTTPS)를 부르는 것뿐이다.
@@ -22,7 +22,7 @@
 | `rds.tf` | PostgreSQL 16(pgvector), db.t4g.small, Multi-AZ(대기 DB 자동 전환) | 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
 | `s3.tf` | `documents`(첨부 파일·메일 원문), `mirror`(중앙 묶음 임시), `audit`(앱 감사 로그), `loki`(앱 로그), `sbom` | documents·audit·sbom은 버전 보관 |
 | `messaging.tf` | SQS(PR 등록 이벤트 + DLQ) | 로그인은 고객사 SSO(시연 Keycloak), 메일은 고객사 메일 시스템(시연 EC2 메일 서버). Cognito·SES 없음 |
-| `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리(erp, central, web-search, slack), Grafana 관리자 비밀 값(`grafana-admin`, 무작위 비밀번호), 예산(250 USD), PriorityClass 2개 | `mirror` = 동기화 작업 |
+| `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리(erp, central, web-search, slack), Grafana 관리자 비밀 값(`grafana-admin`, 무작위 비밀번호), 예산(240 USD), PriorityClass 2개 | `mirror` = 동기화 작업 |
 | `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할 | IAM 권한 없으면 버킷만 |
 
 클러스터 안에서 도는 것(앱 매니페스트는 이 레포 밖, Argo CD로 배포): 웹·백엔드(React·Spring Boot), 에이전트(Python·LangGraph), ERP 어댑터(온프레미스와 통신하는 유일한 서비스), Redis(파드 1개, 영구 저장 없음), 웹 탐색, 동기화 작업(`mirror`), Jenkins, Argo CD, 관측(Fluent Bit·Loki·Grafana·Phoenix), 점검(Falco·Trivy Operator).
@@ -30,7 +30,7 @@
 
 ## 처음 시작하는 순서 (계정 권한 확인 뒤)
 
-날짜별 점검표는 [docs/runbook.md](docs/runbook.md), 신청서 v10과 맞춰 볼 사용량 표는 [docs/cost-check.md](docs/cost-check.md)에 있다.
+날짜별 점검표는 [docs/runbook.md](docs/runbook.md), 신청서 v15와 맞춰 볼 사용량 표는 [docs/cost-check.md](docs/cost-check.md)에 있다.
 
 1. 노트북에 교육용 계정 IAM 사용자를 프로필 `bootcamp`로 등록한다.
 2. bootstrap (로컬 state):
@@ -310,26 +310,27 @@ PR마다 `terraform fmt`, `validate`, `tflint`와 보안 설정 검사(Trivy 0.7
 
 ## 비용
 
-- 기준: **사용 신청서 v10, 400.94 USD.** 운영 시간 규칙을 지켜야 이 금액에 맞는다.
-  - 평일 09:00~18:00에만: 노드, RDS, 시연 EC2 (`schedule.tf`가 자동으로 켜고 끈다)
-  - 12/21~1/22 동안 계속: EKS 컨트롤 플레인(1.35, 표준 지원 0.10 USD/시간), NAT, 내부 ALB, Site-to-Site VPN
-  - 공휴일(12/25, 1/1)은 사람이 끈다
-  - 시연 주간(1/19~1/22)만 `demo_ha = true`: 노드 온디맨드 6대, NAT 3개, RDS Multi-AZ. 이 기간 비용이 가장 크다
+- 기준: **사용 신청서 v15, 239.30 USD**(1/12~1/22). 운영 시간 규칙을 지켜야 이 금액에 맞는다. 사용량 표는 [docs/cost-check.md](docs/cost-check.md).
+  - 평일 09:00~18:00에만: 노드 6대, RDS(Multi-AZ), 시연 EC2 (`schedule.tf`가 자동으로 켜고 끈다)
+  - 1/12~1/22 동안 계속: EKS 컨트롤 플레인(1.35, 표준 지원 0.10 USD/시간), NAT 3개, 내부 ALB, Site-to-Site VPN
+  - 노드는 1/12~1/15 Spot, 1/16~1/22 온디맨드
   - 1/23에 전체 삭제한다
-- 월 예산 경보: `budget_limit_usd`(기본 250 USD). 실제 80%, 예측 100%를 넘으면 `budget_emails`로 메일이 간다. 신청 금액을 12월 중순~1월 하순 두 달에 나눠 쓰므로 한 달 기준을 250으로 둔다.
-- 보관: 운영 로그 30일(CloudWatch, Loki), 감사·보안 로그 1년(S3). 위 "보안 · 복구 · 보존" 참고.
+- 사전 점검(12/22)은 팀원 개인 계정에서 하루만 만들고 같은 날 지운다(약 7~10 USD, v15와 별도). [docs/precheck.md](docs/precheck.md)
+- 월 예산 경보: `budget_limit_usd`(기본 240 USD, 신청서 v15). 실제 80%, 예측 100%를 넘으면 `budget_emails`로 메일이 간다.
+- 보관: 운영 로그 30일(CloudWatch `log_retention_days`, Loki), 감사·보안 로그 1년(S3, 앱 역할 삭제 거부). 위 "보안 · 복구 · 보존" 참고.
 - **서비스별 실제 비용 재기:** 주요 자원에 `Component` 태그를 붙였다.
 
   | 값 | 자원 |
   |---|---|
   | `eks` | EKS 클러스터, 관리형 애드온 |
   | `nodes` | 노드 그룹, 노드 EC2·EBS |
-  | `nat` | NAT 게이트웨이와 그 EIP |
+  | `nat` | NAT 게이트웨이 3개와 그 EIP |
   | `alb` | ALB 컨트롤러가 만드는 ALB·대상 그룹(`defaultTags`) |
   | `vpn` | 가상 프라이빗 게이트웨이, 고객 게이트웨이, VPN 연결 |
   | `rds` | RDS, DB 보안 그룹 |
   | `demo-onprem` | 시연용 VPC, EIP, EC2와 그 디스크 |
-  | `storage` | S3(앱 버킷), ECR, Secrets Manager, gp3 볼륨(Jenkins) |
+  | `storage` | S3 앱 버킷(documents, mirror, audit, loki), Secrets Manager, gp3 볼륨 |
+  | `ci` | ECR(앱 이미지), S3 `sbom`, Jenkins 볼륨(StorageClass `gp3-ci`) |
   | `messaging` | SQS |
   | `bedrock` | 애플리케이션 추론 프로필(모델별 Bedrock 호출 비용. 태그 `Model`로 모델 구분) |
   | `security` | CloudTrail과 그 S3·로그 그룹, GuardDuty, AWS Backup, VPC 흐름 로그 |
