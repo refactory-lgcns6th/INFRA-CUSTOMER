@@ -6,6 +6,11 @@ metadata:
   namespace: venfit-erp
 spec:
   restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
   containers:
     - name: reach
       image: public.ecr.aws/docker/library/busybox:1.38.0
@@ -15,6 +20,10 @@ spec:
           for u in "__DODAM_ERP_URL__/" "__VDF_ERP_URL__/"; do
             if wget -S -T 10 -O /dev/null "$u" 2>&1 | grep -q "HTTP/"; then echo "REACH_OK $u"; else echo "REACH_FAIL $u"; fi
           done
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
       resources:
         requests: {cpu: 10m, memory: 16Mi}
         limits: {cpu: 100m, memory: 64Mi}

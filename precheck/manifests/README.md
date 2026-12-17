@@ -10,5 +10,7 @@
 | `external-secret.yaml` | `secret-reader` + SecretStore로 비밀 값 `central` 가져오기 | - |
 | `erp-reach.yaml` | `venfit-erp`에서 VPN 너머 시연 ERP 포트에 닿는지 | `public.ecr.aws/docker/library/busybox:1.38.0` |
 | `ecr-push.yaml` | Jenkins 에이전트 서비스 계정(`cicd:jenkins-push`)으로 ECR에 이미지 푸시 | `aws-cli:2.44.2`, `gcr.io/go-containerregistry/crane:v0.22.1` |
-| `argocd-app/` | 테스트 앱(nginx) + 내부 ALB Ingress. Argo CD가 이 폴더를 main에서 읽는다 | 푸시한 ECR 이미지(원본 `public.ecr.aws/nginx/nginx:1.31.11-alpine`) |
+| `argocd-app/` | 테스트 앱(busybox httpd, root 아님, 8080) + 내부 ALB Ingress. Argo CD가 이 폴더를 main에서 읽는다 | 푸시한 ECR 이미지(원본 `public.ecr.aws/docker/library/busybox:1.38.0`) |
 | `argocd-application.yaml` | 위 폴더를 배포하는 Argo CD Application. 이미지는 `kustomize.images`로 ECR 주소를 넣는다 | - |
+
+모든 시험 파드는 root가 아닌 사용자(65534)로, 읽기 전용 루트 파일 시스템으로 돈다(쓰기는 `/tmp` emptyDir). 보안 설정 검사(Trivy) 기준.

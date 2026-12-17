@@ -9,6 +9,14 @@ metadata:
 spec:
   serviceAccountName: agent
   restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  volumes:
+    - name: tmp
+      emptyDir: {}
   containers:
     - name: aws
       image: public.ecr.aws/aws-cli/aws-cli:2.44.2
@@ -31,6 +39,16 @@ spec:
           else
             cat /tmp/err; echo DENIED_UNKNOWN
           fi
+      env:
+        - name: HOME
+          value: /tmp
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
       resources:
         requests: {cpu: 50m, memory: 128Mi}
         limits: {cpu: 500m, memory: 256Mi}
