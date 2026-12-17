@@ -32,6 +32,12 @@ variable "azs" {
   default     = ["ap-northeast-2a", "ap-northeast-2b", "ap-northeast-2c"]
 }
 
+variable "nat_per_az" {
+  description = "NAT 게이트웨이를 영역마다 1개(3개) 둔다. false면 a에 1개만(사전 점검·비용 절감용). 바꾸면 프라이빗 라우팅이 바뀐다"
+  type        = bool
+  default     = true
+}
+
 # ---------- Site-to-Site VPN / 시연용 온프레미스 ----------
 variable "enable_vpn" {
   description = "고객사 온프레미스(ERP·SSO)와 Site-to-Site VPN으로 연결"
@@ -136,7 +142,7 @@ variable "node_instance_types" {
 }
 
 variable "node_capacity_type" {
-  description = "SPOT 또는 ON_DEMAND. 시연 주간(1/19~1/22)에만 ON_DEMAND. 바꾸면 노드 그룹이 교체된다"
+  description = "SPOT 또는 ON_DEMAND. 1/12~1/15는 SPOT, 1/15(금) 18:00 노드가 0대가 된 뒤 ON_DEMAND로 바꿔 apply(1/16~1/22). 바꾸면 노드 그룹이 교체된다"
   type        = string
   default     = "SPOT"
 
@@ -153,14 +159,15 @@ variable "node_min" {
 }
 
 variable "node_desired" {
-  description = "근무시간 노드 수. 가용 영역 a·b·c에 1대씩 나뉜다. demo_ha = true이면 6"
+  description = "근무시간 노드 수. 가용 영역 a·b·c에 2대씩 나뉜다. 영역 하나가 멈춰도 남은 4대가 전부를 받는다"
   type        = number
-  default     = 3
+  default     = 6
 }
 
 variable "node_max" {
-  type    = number
-  default = 6
+  description = "노드 그룹 최대 수. node_desired보다 작으면 안 된다"
+  type        = number
+  default     = 6
 }
 
 variable "enable_work_hours_schedule" {
@@ -195,10 +202,10 @@ variable "enable_bedrock_app_profiles" {
 }
 
 # ---------- DB ----------
-variable "demo_ha" {
-  description = "시연 주간(1/19~1/22)에만 true. 노드 6대 온디맨드, RDS Multi-AZ, NAT 영역별"
+variable "rds_multi_az" {
+  description = "RDS Multi-AZ(다른 영역에 대기 DB, 장애 때 자동 전환). false면 단일 AZ(사전 점검·비용 절감용)"
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "db_instance_class" {

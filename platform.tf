@@ -104,11 +104,11 @@ resource "aws_budgets_budget" "monthly" {
 # ---------- 파드 우선순위 (install_k8s_addons 일 때) ----------
 # 영역 하나가 멈춰 노드가 모자라면 업무 파드를 먼저 살린다. 앱 매니페스트는 priorityClassName으로 고른다.
 #   venfit-business : 웹·백엔드, 에이전트, ERP 어댑터, 동기화(mirror), Redis
-#   venfit-platform : Jenkins, 관측(Fluent Bit·Loki·Grafana·Phoenix), 점검(Falco·Trivy Operator)
+#   venfit-platform : Jenkins, Argo CD, 관측(Fluent Bit·Loki·Grafana·Phoenix), 점검(Falco·Trivy Operator)
 locals {
   priority_classes = {
     "venfit-business" = { value = 100000, description = "벤핏 업무 파드: 웹·백엔드, 에이전트, ERP 어댑터, 동기화, Redis" }
-    "venfit-platform" = { value = 10000, description = "운영 도구: Jenkins, 관측, 점검. 노드가 모자라면 업무 파드에 자리를 내준다" }
+    "venfit-platform" = { value = 10000, description = "운영 도구: Jenkins, Argo CD, 관측, 점검. 노드가 모자라면 업무 파드에 자리를 내준다" }
   }
 }
 

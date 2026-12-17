@@ -100,12 +100,12 @@ output "bedrock_app_profile_arns" {
 }
 
 output "ha_status" {
-  description = "시연 주간 이중화(demo_ha) 상태: NAT 개수, RDS Multi-AZ, 노드 구매 방식·수"
+  description = "3개 영역 이중화 상태: NAT 개수(3), RDS Multi-AZ, 노드 구매 방식·수(근무시간 6), 노드 서브넷(영역마다 1개)"
   value = {
-    demo_ha            = var.demo_ha
     nat_gateway_count  = length(module.vpc.natgw_ids)
     rds_multi_az       = aws_db_instance.this.multi_az
-    node_capacity_type = local.node_capacity_type
-    node_desired       = local.node_desired
+    node_capacity_type = var.node_capacity_type
+    node_desired       = var.node_desired
+    node_subnet_ids    = module.vpc.private_subnets
   }
 }

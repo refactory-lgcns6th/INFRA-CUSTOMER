@@ -36,9 +36,10 @@ resource "aws_db_instance" "this" {
   db_subnet_group_name   = module.vpc.database_subnet_group_name
   vpc_security_group_ids = [aws_security_group.db.id]
   publicly_accessible    = false
-  # 평소 단일 AZ. 시연 주간(demo_ha)에만 다른 가용 영역에 대기. 대기를 만드는 데 10~20분 걸린다
-  multi_az = var.demo_ha
-  # Multi-AZ 전환을 다음 유지 관리 시간까지 미루지 않는다. RDS가 켜져 있을 때(근무시간) apply 한다
+  # Multi-AZ: 다른 가용 영역에 대기 DB를 두고 장애 때 자동으로 넘긴다(rds_multi_az, 기본 true).
+  # Multi-AZ 인스턴스도 중지·시작할 수 있다(평일 스케줄, schedule.tf). 단 중지된 RDS의 설정은 바꿀 수 없다
+  multi_az = var.rds_multi_az
+  # 설정 변경을 다음 유지 관리 시간까지 미루지 않는다. RDS가 켜져 있을 때(근무시간) apply 한다
   apply_immediately = true
 
   backup_retention_period = 7

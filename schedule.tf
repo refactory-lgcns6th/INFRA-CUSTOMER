@@ -1,9 +1,9 @@
 # 평일 근무시간(09:00~18:00, Asia/Seoul)에만 켜는 자원
-#   노드     : 08:50 desired 3(demo_ha면 6) / 18:00 desired 0 (ASG 예약 조정)
+#   노드     : 08:50 desired 6(node_desired) / 18:00 desired 0 (ASG 예약 조정)
 #   RDS      : 08:40 시작 / 18:00 중지 (EventBridge Scheduler)
 #   시연 EC2 : 08:40 시작 / 18:00 중지 (EventBridge Scheduler, enable_demo_onprem 일 때)
-# EKS 컨트롤 플레인, NAT, ALB, VPN은 12/21~1/22 동안 계속 켜 둔다.
-# 공휴일(12/25, 1/1)에도 스케줄은 그대로 돈다. 그날은 사람이 끈다(README).
+# EKS 컨트롤 플레인, NAT 3개, ALB, VPN은 1/12~1/22 동안 계속 켜 둔다(1/23 전체 삭제).
+# 이 기간에는 평일 공휴일이 없다.
 
 locals {
   schedule_tz = "Asia/Seoul"
@@ -20,9 +20,9 @@ resource "aws_autoscaling_schedule" "nodes_up" {
   autoscaling_group_name = local.node_asg_name
   recurrence             = "50 8 * * 1-5"
   time_zone              = local.schedule_tz
-  min_size               = local.node_min
-  max_size               = local.node_max
-  desired_capacity       = var.demo_ha ? 6 : var.node_desired
+  min_size               = var.node_min
+  max_size               = var.node_max
+  desired_capacity       = var.node_desired
 }
 
 resource "aws_autoscaling_schedule" "nodes_down" {
@@ -32,7 +32,7 @@ resource "aws_autoscaling_schedule" "nodes_down" {
   recurrence             = "0 18 * * 1-5"
   time_zone              = local.schedule_tz
   min_size               = 0
-  max_size               = local.node_max
+  max_size               = var.node_max
   desired_capacity       = 0
 }
 
