@@ -60,7 +60,7 @@
 | 전날까지 | 아래 "미리 할 일" | 한도·모델 사용 신청, CLI 설치, 프로필 등록 | |
 | 09:00 | `make precheck-preflight` | 자격 증명, 리전, vCPU·EIP·VPC 한도, a·b·c t3.large, Bedrock 프로필, CLI 버전(조회만) | |
 | 09:15 | `make precheck-bootstrap` | **사전 점검 추적·Access Analyzer 역할 먼저**, 그다음 state 버킷, `backend.precheck.hcl` | |
-| 09:30 | `make precheck-apply` | 1차(클러스터) → 2차(애드온) → 다시 plan(변경 0). 약 1시간. 시각은 `precheck-results/precheck/apply-times.md` | 1 |
+| 09:30 | `make precheck-apply` | 1차(클러스터) → 2차(애드온) → 다시 plan(변경 0). 약 1시간. 시각은 `precheck-results/precheck/apply-times.md`, plan은 `plan-1-cluster.json`·`plan-2-addons.json`(InfraFit 입력, 커밋·공유 금지) | 1 |
 | 10:40 | `make precheck-verify` | 노드·애드온, IRSA·Bedrock, VPN·ALB·ERP·네트워크 정책, ECR 푸시·Argo CD, CloudTrail·예산, 스케줄 수동(30분 넘게) | 2~6 |
 | 12:00 | `make precheck-permissions` | bootstrap이 만든 사전 점검 추적·역할로 실제 쓴 권한 뽑기(입력 값 없음, 추적을 지우기 전에) | |
 | 12:15 | `make precheck-destroy` → `make precheck-leftovers` | 로드 밸런서·볼륨 먼저, `terraform destroy`(30~40분). leftovers가 사전 점검 추적·역할도 지운다. 남은 유료 자원 찾기 | 8 |
