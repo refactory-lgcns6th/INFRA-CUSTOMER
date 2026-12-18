@@ -13,6 +13,7 @@
 |---|---|---|
 | `network.tf` | VPC: 가용 영역 a·b·c마다 퍼블릭(NAT, 영역마다 1개), 프라이빗(EKS 노드·내부 ALB), DB 서브넷, 모두 9개. S3 게이트웨이 엔드포인트, 가상 프라이빗 게이트웨이, VPC 흐름 로그 | 유료 인터페이스 엔드포인트 없음 |
 | `security.tf` | CloudTrail(S3 + CloudWatch Logs), GuardDuty, AWS Backup(RDS, 보관소 잠금) | 항목별 `enable_*`(기본 true) |
+| `alerts.tf` | GuardDuty 탐지(심각도 7 이상)·Backup 실패 → EventBridge API 대상 → Slack 수신 웹훅 | `aws_alert_slack_webhook_url`(tfvars에만, 비우면 안 만듦) |
 | `vpn.tf` | 고객 게이트웨이, Site-to-Site VPN(정적 경로), 터널 정보 비밀 값 | `enable_vpn`(기본 true) |
 | `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, EC2 t3.large(strongSwan + ERP 2종 + Keycloak + 메일 서버), 시연용 비밀 값. 팀원은 SSM 포트 포워딩으로 접속 | `enable_demo_onprem`(기본 true) |
 | `eks.tf` | EKS 1.35(VPC CNI 네트워크 정책 켬) + 관리형 노드 그룹(AL2023, t3.large 6대, 영역마다 2대. 1/12~1/15 Spot, 1/16~1/22 온디맨드) | 3개 영역 이중화(`nat_per_az`, `rds_multi_az`, 기본 true) |
@@ -22,7 +23,7 @@
 | `rds.tf` | PostgreSQL 16(pgvector), db.t4g.small, Multi-AZ(대기 DB 자동 전환) | 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
 | `s3.tf` | `documents`(첨부 파일·메일 원문), `mirror`(중앙 묶음 임시), `audit`(앱 감사 로그), `loki`(앱 로그), `sbom` | documents·audit·sbom은 버전 보관 |
 | `messaging.tf` | SQS(PR 등록 이벤트 + DLQ) | 로그인은 고객사 SSO(시연 Keycloak), 메일은 고객사 메일 시스템(시연 EC2 메일 서버). Cognito·SES 없음 |
-| `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리(erp, central, web-search, slack), Grafana 관리자 비밀 값(`grafana-admin`, 무작위 비밀번호), 예산(240 USD), PriorityClass 2개 | `mirror` = 동기화 작업 |
+| `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리(erp, central, web-search, slack, slack-deploy), Grafana 관리자 비밀 값(`grafana-admin`, 무작위 비밀번호), 예산(240 USD), PriorityClass 2개 | `mirror` = 동기화 작업 |
 | `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할. 사전 점검만 권한 목록용 추적·Access Analyzer 역할(`create_precheck_trail`, `precheck_trail.tf`) | IAM 권한 없으면 버킷만 |
 
 클러스터 안에서 도는 것(앱 매니페스트는 이 레포 밖, Argo CD로 배포): 웹·백엔드(React·Spring Boot), 에이전트(Python·LangGraph), ERP 어댑터(온프레미스와 통신하는 유일한 서비스), Redis(파드 1개, 영구 저장 없음), 웹 탐색, 동기화 작업(`mirror`), Jenkins, Argo CD, 관측(Fluent Bit·Loki·Grafana·Phoenix), 점검(Falco·Trivy Operator).
@@ -152,7 +153,9 @@ make precheck-leftovers  ENV=<환경>   # 99 사전 점검 추적·역할 지우
 
 - CloudTrail, 흐름 로그, Backup은 서비스용 IAM 역할을 만든다. 역할을 만들 수 없는 계정이면 해당 `enable_*`를 `false`로 둔다.
 - 계정에 탐지기나 조직 트레일이 이미 있으면 GuardDuty는 끄고, CloudTrail은 중복 비용(두 번째 트레일의 관리 이벤트는 유료)을 확인한다.
-- 탐지 알림(CloudWatch 경보 → Slack)은 관측 작업에서 붙인다.
+- AWS 이벤트 알림: GuardDuty 탐지(`guardduty_alert_min_severity`, 기본 7 = 높음 이상)와 Backup 작업 실패·중단·만료를 EventBridge가 Slack 수신 웹훅으로 바로 보낸다(`alerts.tf`, Lambda·SNS 없음). 웹훅 주소는 `envs/<환경>.tfvars`의 `aws_alert_slack_webhook_url`에만 둔다.
+- 배포 알림: Argo CD 알림 컨트롤러가 배포 완료·동기화 실패·Degraded를 Slack 채널 `argocd_slack_channel`로 보낸다. 봇 토큰(`chat:write`)은 비밀 값 `slack-deploy`의 JSON 키 `slack-token`, venfit-deploy가 `argocd` 네임스페이스로 가져온다.
+- 앱 경보(오류율 등)는 Grafana가 비밀 값 `slack`으로 보낸다(venfit-deploy).
 - 하지 않는 것: Network Firewall, WAF(입구가 내부 ALB), SIEM.
 
 보존 기간 (요구사항 NFR-RET-001·ISO-001의 가정값):

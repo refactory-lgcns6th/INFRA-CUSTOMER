@@ -357,3 +357,27 @@ variable "enable_flow_logs" {
   type        = bool
   default     = true
 }
+
+# ---------- 알림 (alerts.tf, eks_addons.tf Argo CD) ----------
+variable "aws_alert_slack_webhook_url" {
+  description = "GuardDuty 탐지·백업 실패를 보낼 Slack 수신 웹훅 주소(https://hooks.slack.com/...). envs/<환경>.tfvars에만 넣는다(커밋 금지). 비우면 AWS 이벤트 알림을 만들지 않는다"
+  type        = string
+  default     = ""
+  sensitive   = true
+  validation {
+    condition     = var.aws_alert_slack_webhook_url == "" || startswith(var.aws_alert_slack_webhook_url, "https://")
+    error_message = "https:// 로 시작하는 주소이거나 비워 둔다."
+  }
+}
+
+variable "guardduty_alert_min_severity" {
+  description = "Slack으로 보낼 GuardDuty 탐지의 최소 심각도(GuardDuty 기준 7.0~8.9 높음, 9.0~10.0 심각)"
+  type        = number
+  default     = 7
+}
+
+variable "argocd_slack_channel" {
+  description = "Argo CD 배포 알림(배포 완료·동기화 실패·Degraded)을 보낼 Slack 채널 이름. 비우면 구독을 만들지 않는다. 봇 토큰은 비밀 값 <name>/slack-deploy"
+  type        = string
+  default     = ""
+}
