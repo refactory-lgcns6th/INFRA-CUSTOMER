@@ -7,7 +7,7 @@
 - GuardDuty는 켜지 않는다(`enable_guardduty = false`).
 - 3개 영역·노드 6대·RDS Multi-AZ는 본 배포와 같게 둔다.
 - 스케줄은 끄고(`enable_work_hours_schedule = false`) 당일 수동으로 시험한다.
-- 같은 날 지우고 다시 만들 수 있게 아래 값을 쓴다(`envs/precheck.tfvars.example`).
+- 같은 날 지우고 다시 만들 수 있게 아래 값을 쓴다(`envs/precheck.tfvars.example`). `20_apply`·`90_destroy`가 이 값이 정확히 들어 있는지 보고, 없으면 멈춘다(복구 기간은 apply 때 state에 들어간 값으로 지우므로 apply 전에 본다). `90_destroy`는 destroy 뒤 `venfit-customer-a/`로 시작하는 삭제 대기 비밀 값을 바로 지운다.
 
   | 변수 | 사전 점검 | 본 배포(교육용) | 이유 |
   |---|---|---|---|

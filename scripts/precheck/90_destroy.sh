@@ -21,6 +21,7 @@ if [ "$DRY_RUN" -eq 0 ]; then
     grep -Eq "^[[:space:]]*${k}" "$VAR_FILE" || { echo "${VAR_FILE}에 '${k}'가 없다. 지우기 값부터 넣는다." >&2; exit 1; }
   done
 fi
+require_wipe_values
 confirm "환경 ${ENV_NAME}의 자원을 모두 지운다. 되돌릴 수 없다."
 
 run terraform init -input=false -reconfigure -backend-config="$BACKEND_FILE"
@@ -93,4 +94,6 @@ t0=$(date +%s)
 run terraform destroy -input=false -var-file="$VAR_FILE" -var install_k8s_addons=true
 log "destroy 걸린 시간: $(( $(date +%s) - t0 ))초"
 if [ "$DRY_RUN" -eq 0 ]; then echo "| destroy 끝 | $(date '+%Y-%m-%d %H:%M:%S') | $(( $(date +%s) - t0 )) |" >> "${RESULTS_DIR}/apply-times.md"; fi
+log "5) 삭제 대기 비밀 값 바로 지우기(사전 점검만)"
+purge_planned_secrets
 log "다음: scripts/precheck/99_leftovers.sh --env ${ENV_NAME}"
