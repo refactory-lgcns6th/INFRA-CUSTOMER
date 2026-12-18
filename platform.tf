@@ -52,6 +52,15 @@ resource "aws_secretsmanager_secret" "slack" {
   description             = "관측 경보용 Slack 웹훅 주소"
 }
 
+# Argo CD 배포 알림용 Slack 봇 토큰. JSON {"slack-token": "xoxb-..."} (chat:write 권한 앱).
+# venfit-deploy가 argocd 네임스페이스의 Secret argocd-notifications-secret으로 가져온다(secret-reader-argocd).
+resource "aws_secretsmanager_secret" "slack_deploy" {
+  tags                    = { Component = "storage" }
+  name                    = "${local.name}/slack-deploy"
+  recovery_window_in_days = var.secret_recovery_window_days
+  description             = "Argo CD 배포 알림용 Slack 봇 토큰(JSON 키 slack-token)"
+}
+
 resource "aws_secretsmanager_secret" "web_search" {
   tags                    = { Component = "storage" }
   name                    = "${local.name}/web-search"

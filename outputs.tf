@@ -33,7 +33,7 @@ output "irsa_role_arns" {
 
 output "secret_reader_role_arns" {
   description = "네임스페이스별 secret-reader 서비스 계정 역할 (SecretStore auth.jwt.serviceAccountRef)"
-  value       = { for k, m in module.irsa_secret_reader : local.namespaces[k] => m.iam_role_arn }
+  value       = { for k, m in module.irsa_secret_reader : local.secret_reader_namespaces[k] => m.iam_role_arn }
 }
 
 output "namespaces" {

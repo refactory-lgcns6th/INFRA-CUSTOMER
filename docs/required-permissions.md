@@ -18,6 +18,7 @@
 | S3·ECR·SQS·Secrets Manager | 버킷·저장소·큐·비밀 값 | `s3.tf`, `platform.tf`, `messaging.tf` | |
 | Bedrock | 애플리케이션 추론 프로필 만들기(`bedrock:CreateInferenceProfile`, `bedrock:TagResource`), 모델 사용 신청 | `bedrock.tf` | 확인 필요 |
 | EventBridge Scheduler·Auto Scaling | 예약 작업 | `schedule.tf` | |
+| EventBridge 규칙·API 대상·연결 | AWS 이벤트 → Slack(`aws_alert_slack_webhook_url`이 있을 때만) | `alerts.tf` | 연결이 Secrets Manager 비밀 값을 자동으로 만든다 |
 | CloudTrail·CloudWatch Logs·GuardDuty·Backup·Budgets | | `security.tf`, `platform.tf` | |
 
 ## 결과에 나오지 않아 손으로 더하는 권한

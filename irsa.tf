@@ -64,7 +64,10 @@ locals {
     erp           = [aws_secretsmanager_secret.erp.arn]
     crawl         = [aws_secretsmanager_secret.web_search.arn]
     observability = [aws_secretsmanager_secret.slack.arn, aws_secretsmanager_secret.grafana_admin.arn]
+    argocd        = [aws_secretsmanager_secret.slack_deploy.arn] # Argo CD 배포 알림 토큰
   }
+  # secret-reader 역할을 둘 네임스페이스(업무·관측 + Argo CD)
+  secret_reader_namespaces = merge(local.namespaces, { argocd = "argocd" })
 }
 
 data "aws_iam_policy_document" "secret_reader" {
@@ -94,7 +97,7 @@ module "irsa_secret_reader" {
   oidc_providers = {
     main = {
       provider_arn               = module.eks.oidc_provider_arn
-      namespace_service_accounts = ["${local.namespaces[each.key]}:secret-reader"]
+      namespace_service_accounts = ["${local.secret_reader_namespaces[each.key]}:secret-reader"]
     }
   }
 }

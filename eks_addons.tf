@@ -112,6 +112,32 @@ resource "helm_release" "argocd" {
   chart            = "argo-cd"
   version          = "10.20.12" # Argo CD v3.6.6
 
+  # 배포 알림(배포 계획서: 배포 성공·실패와 Degraded를 Slack으로). 알림 컨트롤러는 차트 기본으로 켜져 있다.
+  # Slack 봇 토큰은 venfit-deploy가 Secrets Manager <name>/slack-deploy에서 Secret argocd-notifications-secret으로 가져온다
+  # (그래서 차트는 Secret을 만들지 않는다). 수신 웹훅이 아니라 봇 토큰을 쓰는 이유: 웹훅 주소는 비밀 값으로 참조할 수 없어
+  # 공개 레포에 주소가 남기 때문이다. 채널은 argocd_slack_channel, 비우면 구독을 만들지 않는다.
+  # 트리거 조건은 공식 문서 예시를 따른다: https://argo-cd.readthedocs.io/en/stable/operator-manual/notifications/triggers/
+  values = [yamlencode({
+    notifications = {
+      secret    = { create = false }
+      notifiers = { "service.slack" = "token: $slack-token\n" }
+      templates = {
+        "template.app-deployed"        = "message: \":white_check_mark: {{.app.metadata.name}} 배포 완료 (커밋 {{.app.status.sync.revision}})\"\n"
+        "template.app-sync-failed"     = "message: \":x: {{.app.metadata.name}} 동기화 실패: {{.app.status.operationState.message}}\"\n"
+        "template.app-health-degraded" = "message: \":warning: {{.app.metadata.name}} 상태 Degraded (카나리·블루/그린이 멈췄거나 파드가 뜨지 않음)\"\n"
+      }
+      triggers = {
+        "trigger.on-deployed"        = "- when: app.status.operationState.phase in ['Succeeded'] and app.status.health.status == 'Healthy'\n  oncePer: app.status.sync.revision\n  send: [app-deployed]\n"
+        "trigger.on-sync-failed"     = "- when: app.status.operationState.phase in ['Error', 'Failed']\n  send: [app-sync-failed]\n"
+        "trigger.on-health-degraded" = "- when: app.status.health.status == 'Degraded'\n  send: [app-health-degraded]\n"
+      }
+      subscriptions = var.argocd_slack_channel == "" ? [] : [{
+        recipients = ["slack:${var.argocd_slack_channel}"]
+        triggers   = ["on-deployed", "on-sync-failed", "on-health-degraded"]
+      }]
+    }
+  })]
+
   set {
     name  = "server.service.type"
     value = "ClusterIP"
