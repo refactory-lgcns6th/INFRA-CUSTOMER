@@ -31,7 +31,7 @@
 | 4 | 네트워크 | VPN 터널 2개 UP, 시연 EC2 → 내부 ALB, ERP 어댑터 → 시연 ERP, SSM 포트 포워딩 |
 | 5 | 배포 경로 | Jenkins가 뜨고, 시험 작업이 IRSA로 ECR에 이미지를 푸시하고, Argo CD가 그 이미지로 테스트 앱 배포 |
 | 6 | 운영 | 스케줄(노드 0↔6, RDS·시연 EC2 중지·시작) 수동 실행, CloudTrail 기록, 예산 알림 |
-| 7 | 중앙 연결(15:00, 중앙을 함께 띄운 채) | 고객사 파드 → 중앙 배포 API: manifest 받기, KMS 공개 키로 서명 확인, 신호 1건 202 |
+| 7 | 중앙 연결(**12/22에 하지 않음**, 1/12 주 첫날 교육용 계정에서) | 고객사 파드 → 중앙 배포 API: manifest 받기, KMS 공개 키로 서명 확인, 신호 1건 202 |
 | 8 | 정리 | `terraform destroy` 후 콘솔에 NAT·EIP·EBS·로드 밸런서·VPN·RDS 스냅샷·로그 그룹이 남지 않음 |
 
 ## 권한 목록 뽑기
@@ -41,10 +41,10 @@
 - **추적과 Access Analyzer 역할은 `10_bootstrap.sh`가 맨 먼저 만든다**(bootstrap `create_precheck_trail = true`, 사전 점검만). 추적 `venfit-customer-a-precheck-trail`(모든 리전·글로벌 서비스 관리 이벤트, S3 `venfit-customer-a-precheck-trail-<계정 ID>`), 역할 `service-role/AccessAnalyzerMonitorServiceRole_venfit-customer-a`. 그래서 state 버킷·본체 apply 전 작업까지 기록된다.
 - 역할 권한은 IAM 사용 설명서 예시와 같다: 신뢰 주체 `access-analyzer.amazonaws.com`, `cloudtrail:GetTrail`, `iam:GenerateServiceLastAccessedDetails`, `iam:GetServiceLastAccessedDetails`, 추적 버킷 `s3:GetObject`·`s3:ListBucket`.
 - `80_permissions.sh`는 값을 따로 받지 않는다. 추적·역할은 bootstrap 출력, 시작 시각은 `apply-times.md` 첫 줄(추적을 만든 시각), 주체는 지금 자격 증명.
-- **destroy 뒤 `99_leftovers.sh`가 지운다**(bootstrap을 `create_precheck_trail = false`로 다시 apply, 추적 버킷은 로그와 함께 지움). 그래서 권한 목록은 반드시 그 전(16:00)에 뽑는다.
+- **destroy 뒤 `99_leftovers.sh`가 지운다**(bootstrap을 `create_precheck_trail = false`로 다시 apply, 추적 버킷은 로그와 함께 지움). 그래서 권한 목록은 반드시 그 전(12:00)에 뽑는다.
 - 본체 트레일(`venfit-customer-a-trail`)은 본체 apply 뒤에 생겨 그 전 작업이 빠지므로 사전 점검에서는 쓰지 않는다. 교육용 계정(`ENV=edu`)은 본체 트레일과 `ACCESS_ANALYZER_ROLE`(직접 준비한 역할)을 쓴다.
-- 두 레포를 **같은 IAM 사용자**로 돌리면 시간이 겹치는 동안 서로의 동작이 두 초안에 섞인다. 초안을 서비스별로 보고 이 레포 것만 옮긴다(고객사: eks, ec2, elasticloadbalancing, bedrock 등 / 중앙: ecs, lambda, kms, scheduler 등). 깔끔하게 나누려면 레포마다 다른 IAM 사용자(프로필)로 돌린다.
-- 비용: 같은 계정에 추적이 여러 개(고객사 본체, 고객사·중앙 사전 점검)라 두 번째부터는 관리 이벤트가 유료다(10만 건당 요금, 당일 요금 페이지 확인). 하루 사용량이라 1~2 USD 안쪽으로 본다.
+- 두 레포는 **같은 IAM 사용자**로 돌린다. 고객사를 다 지운 뒤에 중앙을 시작하므로 시간이 겹치지 않고, 초안에는 이 레포의 동작만 남는다. 고객사 leftovers가 끝나기 전에 중앙을 시작하지 않는다.
+- 비용: 고객사가 떠 있는 동안 같은 계정에 추적이 두 개(고객사 본체, 고객사 사전 점검)라 두 번째는 관리 이벤트가 유료다(10만 건당 요금, 당일 요금 페이지 확인). 하루 사용량이라 1~2 USD 안쪽으로 본다.
 - 한계: `iam:PassRole`과 S3 객체 단위 동작(데이터 이벤트)은 결과에 나오지 않는다. 손으로 더한다.
 - 결과는 [required-permissions.md](required-permissions.md)에 정리한다.
 
@@ -60,31 +60,35 @@
 | 09:15 | `make precheck-bootstrap` | **사전 점검 추적·Access Analyzer 역할 먼저**, 그다음 state 버킷, `backend.precheck.hcl` | |
 | 09:30 | `make precheck-apply` | 1차(클러스터) → 2차(애드온) → 다시 plan(변경 0). 약 1시간. 시각은 `precheck-results/precheck/apply-times.md` | 1 |
 | 10:40 | `make precheck-verify` | 노드·애드온, IRSA·Bedrock, VPN·ALB·ERP, ECR 푸시·Argo CD, CloudTrail·예산, 스케줄 수동(30분 넘게) | 2~6 |
-| 13:00 | (venfit-infra-central) `make precheck-preflight` → `bootstrap` → `apply` → `verify` | 중앙을 **같은 계정**에 만들고 확인. 고객사는 그대로 둔다. 중앙 `docs/precheck.md` | |
-| 15:00 | `LINK_ENV=<중앙 레포>/precheck-results/precheck/link.env make precheck-link` | 둘을 함께 띄운 채 연결 시험: 고객사 파드에서 중앙 배포 API 호출 → manifest 받기 → KMS 공개 키로 서명 확인, 신호 1건 POST | 7 |
-| 16:00 | 두 레포 `make precheck-permissions` | 각 레포가 bootstrap에서 만든 사전 점검 추적·역할로 실제 쓴 권한 뽑기(입력 값 없음, 추적을 지우기 전에) | |
-| 17:00 | 두 레포 `make precheck-destroy` → `make precheck-leftovers` | 둘 다 지운다. leftovers가 사전 점검 추적·역할도 지운다. 고객사: 로드 밸런서·볼륨 먼저, `terraform destroy`. 중앙: `terraform destroy`(서명 KMS 키는 7일 삭제 대기). 남은 유료 자원 찾기 | 8 |
+| 12:00 | `make precheck-permissions` | bootstrap이 만든 사전 점검 추적·역할로 실제 쓴 권한 뽑기(입력 값 없음, 추적을 지우기 전에) | |
+| 12:15 | `make precheck-destroy` → `make precheck-leftovers` | 로드 밸런서·볼륨 먼저, `terraform destroy`(30~40분). leftovers가 사전 점검 추적·역할도 지운다. 남은 유료 자원 찾기 | 8 |
+| 13:30 | (venfit-infra-central) `make precheck-preflight` → `bootstrap` → `apply` → `verify` → `permissions` → `destroy` → `leftovers` | 고객사를 **다 지운 뒤** 같은 계정에 중앙을 만들고 확인하고 지운다. 중앙 `docs/precheck.md` | |
+| 15:30 | 두 레포 state 버킷 | leftovers가 알려 준 명령으로 사람이 지운다 | |
+
+두 시스템은 동시에 뜨지 않는다. 그래서 같은 IAM 사용자로 돌려도 권한 초안이 섞이지 않고, 오전에 FAIL이 나도 오후에 여유가 있다.
+연결 시험(`make precheck-link`, 점검 표 7)은 12/22에 하지 않는다. 실제 구성(중앙 운영 계정 ↔ 고객사 교육용 계정)에서 1/12 주 첫날 한다([runbook.md](runbook.md) 3).
 
 장애 전환(`make precheck-failover`)은 12/22에 하지 않는다. 1/12~1/16 교육용 계정에서 `ENV=edu`로 한다([runbook.md](runbook.md) 5).
 
-### 연결 시험(`50_link.sh`)
+### 연결 시험(`50_link.sh`, 1/12 주 첫날)
 
-두 레포는 서로의 코드·state를 참조하지 않는다. 중앙 값은 **실행할 때** 입력한다.
+교육용 계정(`ENV=edu`)에서 venfit-deploy `root.yaml`을 적용하기 **전**에 돌린다(그 뒤에는 NetworkPolicy가 시험 파드의 바깥 통신을 막는다). 두 레포는 서로의 코드·state를 참조하지 않는다. 중앙 값은 **실행할 때** 입력한다.
 
 | 입력(환경 변수) | 값 | 어디서 |
 |---|---|---|
 | `CENTRAL_API_URL` | 중앙 배포 API 주소(https) | 중앙 `terraform output -raw distribution_api_url` |
-| `CENTRAL_CUSTOMER_ID` | 고객사 ID | 중앙 30_verify가 등록한 시험 고객사(`precheck-customer-a`) |
+| `CENTRAL_CUSTOMER_ID` | 고객사 ID | 중앙 운영 계정 30_verify(`ENV=prod`)가 등록한 시험 고객사(`precheck-customer-a`) |
 | `CENTRAL_CUSTOMER_KEY` | 고객사 키 | 중앙 30_verify가 만든 시험 키. 비우면 화면에 보이지 않게 묻는다 |
 | `CENTRAL_PUBLIC_KEY_PEM` | 서명 공개 키 PEM 파일 경로 | 중앙 30_verify가 만든 `bundle-signing.pem` |
-| `LINK_ENV` (선택) | 위 네 값을 담은 파일 | 중앙 `precheck-results/precheck/link.env`(`KEY=값` 줄만 읽는다, 실행하지 않는다) |
+| `LINK_ENV` (선택) | 위 네 값을 담은 파일 | 중앙 `precheck-results/prod/link.env`(`KEY=값` 줄만 읽는다, 실행하지 않는다) |
 
 1. 네 값을 비밀 값 `venfit-customer-a/central`에 넣고(`api_url`, `customer_id`, `customer_key`, `public_key_pem`), ExternalSecret `precheck-central`을 바로 동기화한다.
 2. `venfit-app`에 파드 `precheck-link`(python 3.13.18-alpine, root 아님, 읽기 전용, 표준 라이브러리만)를 띄운다. 코드는 `precheck/link/link_test.py`를 ConfigMap으로 넣는다.
 3. 파드가 확인하는 것: 키 없이 부르면 401 → 고객사 키로 `GET /manifest` → S3 서명 URL로 `manifest.json` 받기 → 공개 키로 ECDSA P-256 서명 확인(payload 한 바이트를 바꾸면 실패해야 통과) → 금지 필드(`unit_price`)가 섞인 신호는 400 → 다섯 필드 신호 1건 202.
 4. 결과는 `precheck-results/precheck/link.md`, 파드 출력은 `link.txt`. 끝나면 파드와 ConfigMap을 지운다.
 
-- 사전 점검 클러스터에는 venfit-deploy의 NetworkPolicy를 적용하지 않는다(파드 → NAT → 인터넷이 열려 있다). 1/12 뒤 정책을 적용하면 `venfit-app` 동기화 파드의 바깥 HTTPS 허용을 같은 방식으로 확인한다.
+- 시험이 끝나면 비밀 값 `venfit-customer-a/central`에는 시험 고객사 값이 남는다. runbook 4에서 실제 값으로 바꾼다.
+- NetworkPolicy를 적용한 뒤에는 `venfit-app` 동기화 파드의 바깥 HTTPS 허용을 같은 방식으로 확인한다.
 - 검증기는 CI에서 openssl로 만든 서명으로 시험한다(`precheck` 작업).
 
 명령 앞에 `AWS_PROFILE=<프로필>`을 붙인다(예: `AWS_PROFILE=precheck make precheck-apply`). 1/12 교육용 계정도 같은 명령에 `ENV=edu`를 붙여 쓴다(9 "정리"는 1/23).
@@ -98,7 +102,7 @@
 | | `budget_emails` | 예산 알림을 받을 메일 |
 | | `eks_public_endpoint_cidrs` | 내 공인 IP(`https://checkip.amazonaws.com`) + `/32` |
 | 환경 변수 | `AWS_PROFILE` | 위 프로필 이름 |
-| 환경 변수(16:00, 교육용 계정만) | `ACCESS_ANALYZER_ROLE` | 사전 점검은 비운다(bootstrap이 만든다). 교육용 계정은 직접 준비한 서비스 역할 ARN |
+| 환경 변수(권한 목록, 교육용 계정만) | `ACCESS_ANALYZER_ROLE` | 사전 점검은 비운다(bootstrap이 만든다). 교육용 계정은 직접 준비한 서비스 역할 ARN |
 | `backend.precheck.hcl` | (자동) | `10_bootstrap.sh`가 만든다 |
 
 ## 미리 할 일 (12/21까지)
