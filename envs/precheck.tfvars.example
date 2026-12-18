@@ -28,9 +28,10 @@ enable_work_hours_schedule = false
 # 사전 점검에서는 켜지 않는다
 enable_guardduty = false
 
-# 12/22 계정은 Site-to-Site VPN을 쓸 수 없다. VPN 경로(터널, ERP 어댑터 -> 시연 ERP, 시연 EC2 -> 내부 ALB)는
-# 1/12 교육용 계정 첫날 30_verify(ENV=edu)로 확인한다. 시연 EC2(ERP·Keycloak·메일 서버)는 그대로 만든다.
-enable_vpn = false
+# VPN을 켜고 시험한다. 12/22 계정은 계정 설정으로 Site-to-Site VPN이 막혀 있어, 계정 주인이 09:00 전에 풀고
+# 고객사 leftovers가 끝난 뒤 다시 막는다(docs/precheck.md). 당일 풀지 못하면 false로 바꾼다:
+# 30_verify가 VPN을 지나는 세 항목을 SKIP하고 시연 EC2 안에서 ERP 2종만 본다(VPN 경로는 1/12 교육용 계정에서 확인).
+enable_vpn = true
 
 # 같은 날 지우고 다시 만들기
 db_deletion_protection      = false
