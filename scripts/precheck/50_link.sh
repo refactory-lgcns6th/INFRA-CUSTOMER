@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 50. 고객사 ↔ 중앙 연결 시험. 고객사와 중앙을 함께 띄운 채(12/22 15:00) 돌린다.
+# 50. 고객사 ↔ 중앙 연결 시험. 중앙 운영 계정과 고객사 교육용 계정이 함께 떠 있는 1/12 주 첫날 돌린다(ENV=edu).
+#   venfit-deploy root.yaml(NetworkPolicy)을 적용하기 전에 돌린다. 12/22 사전 점검에서는 하지 않는다.
 #   고객사 파드(venfit-app)에서 중앙 배포 API GET /manifest → S3 서명 URL로 manifest 받기
 #   → KMS 공개 키(ECDSA P-256)로 서명 확인(payload를 바꾸면 실패해야 통과) → 신호 POST(금지 필드 400, 정상 1건 202)
 #
@@ -109,4 +110,4 @@ fi
 
 write_results "link.md"
 [ "$FAILS" -eq 0 ] || { log "FAIL ${FAILS}개. docs/precheck.md \"FAIL이 나면\"을 본다."; exit 1; }
-log "다음(16:00): scripts/precheck/80_permissions.sh --env ${ENV_NAME} (중앙도 함께)"
+log "다음: 비밀 값 ${SECRET_ID}에 실제 값을 넣는다(runbook 4)."

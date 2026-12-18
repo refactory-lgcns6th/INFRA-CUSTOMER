@@ -6,7 +6,7 @@ README "처음 시작하는 순서"를 날짜와 확인 항목으로 다시 묶�
 표시: ☐ 할 일, (사람) 콘솔·적용처럼 사람이 해야 하는 일
 
 일정 (작업 지시 v6)
-- 12/22(화): 팀원 개인 계정에서 사전 점검 하루(만들고 같은 날 지움). [precheck.md](precheck.md)
+- 12/22(화): 팀원 개인 계정에서 사전 점검 하루. 오전 고객사 만들고 지우기, 오후 중앙 만들고 지우기(동시에 띄우지 않음). [precheck.md](precheck.md)
 - 1/12(화): 교육용 계정에 본 배포. AWS 사용 기간 1/12~1/22
 - 1/15(금) 18:00 뒤: 노드 Spot → 온디맨드
 - 1/23(토): 전부 삭제
@@ -22,7 +22,7 @@ README "처음 시작하는 순서"를 날짜와 확인 항목으로 다시 묶�
 
 ## 1. 12/22(화): 사전 점검 (개인 계정)
 
-[precheck.md](precheck.md) "당일 순서"를 그대로 따른다. 09:00 고객사(preflight → apply → verify) → 13:00 중앙(venfit-infra-central, 같은 계정) → 15:00 둘을 함께 띄운 채 연결 시험(`make precheck-link`) → 16:00 두 레포 권한 목록 → 17:00 두 레포 destroy·leftovers. 장애 전환은 이날 하지 않는다(1/12~1/16 교육용 계정).
+[precheck.md](precheck.md) "당일 순서"를 그대로 따른다. 09:00 고객사(preflight → bootstrap → apply → verify) → 12:00 고객사 권한 목록 → 12:15 고객사 destroy·leftovers → 13:30 중앙(venfit-infra-central, 같은 계정, 고객사를 다 지운 뒤) 만들기·확인·권한 목록·지우기 → 15:30 state 버킷 정리. 연결 시험과 장애 전환은 이날 하지 않는다(1/12 주 교육용 계정).
 
 - ☐ 끝나면 `precheck-results/precheck/*.md`의 결과와 걸린 시간을 팀에 공유한다(계정 ID는 지우고).
 - ☐ 권한 목록 초안을 `docs/required-permissions.md`에 옮기는 PR.
@@ -45,6 +45,7 @@ README "처음 시작하는 순서"를 날짜와 확인 항목으로 다시 묶�
 - ☐ `terraform output ha_status`: NAT 3개, RDS multi_az true, 노드 SPOT 6대, 노드 서브넷 3개.
 - ☐ (사람) Billing 콘솔 → 비용 할당 태그에서 `Component` 활성화(첫 apply 직후).
 - ☐ `AWS_PROFILE=bootcamp SKIP_SCHEDULE=1 make precheck-verify ENV=edu` (스케줄은 저녁에 실제로 돈다).
+- ☐ 중앙 연결 시험(12/22에서 옮김, 아래 4의 `root.yaml` 적용 **전**): 중앙 운영 계정이 떠 있고 중앙 `make precheck-verify ENV=prod`가 `link.env`를 만든 뒤, `AWS_PROFILE=bootcamp LINK_ENV=<중앙 레포>/precheck-results/prod/link.env make precheck-link ENV=edu`. 계약(manifest 형식, 인증 헤더, 서명)에 문제가 있으면 1/22 전에 고칠 수 있게 첫날 한다.
 
 ## 4. 1/12: 비밀 값과 배포 레포 연결
 
