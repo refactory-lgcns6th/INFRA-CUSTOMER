@@ -1,16 +1,18 @@
-# Jenkins 빌드 파드 틀(venfit-build, eks_addons.tf)과 같은 방식으로 이미지를 빌드해 ECR에 올린다.
-# 노드(AL2023)에서 BuildKit rootless가 특권 없이 도는지 보는 것이 목적이다.
-#   init login     : aws-cli가 ECR 로그인 토큰으로 레지스트리 인증 파일을 만든다(IRSA jenkins-push)
+# Jenkins 빌드 파드 틀(venfit-build, eks_addons.tf)과 같은 방식으로 이미지를 빌드한다.
+# 노드(AL2023)에서 BuildKit rootless가 특권 없이, AWS 권한 없이 도는지 보는 것이 목적이다.
+# 빌드 파드는 레지스트리에 올리지 않고 이미지 파일(docker tar)로만 만든다. 푸시는 푸시 파드(venfit-push)가 하고,
+# 그 권한(cicd:jenkins-push IRSA)은 ecr-push.yaml 시험이 따로 확인한다.
 #   init dockerfile: 작은 Dockerfile을 쓴다(공개 busybox 위에 RUN 한 줄. RUN이 돌아야 rootless 실행을 확인할 수 있다)
-#   main build     : buildctl-daemonless.sh로 빌드하고 ECR backend 저장소에 푸시(태그 IMMUTABLE)
+#   main build     : buildctl-daemonless.sh로 빌드해 /out/image.tar로 내보내고 BUILD_OK를 찍는다
 # 보안 설정은 BuildKit 공식 쿠버네티스 예시(examples/kubernetes/job.rootless.yaml, v0.35.2)를 따른다.
 apiVersion: v1
 kind: Pod
 metadata:
-  name: precheck-build-push
+  name: precheck-build
   namespace: cicd
 spec:
-  serviceAccountName: jenkins-push
+  # 빌드 파드에는 AWS 권한을 주지 않는다: 기본 서비스 계정, 토큰도 붙이지 않음
+  automountServiceAccountToken: false
   restartPolicy: Never
   securityContext:
     runAsNonRoot: true
@@ -19,8 +21,8 @@ spec:
     fsGroup: 1000
     seccompProfile: {type: RuntimeDefault}
   volumes:
-    - name: docker-config
-      emptyDir: {medium: Memory, sizeLimit: 1Mi}
+    - name: out
+      emptyDir: {}
     - name: workspace
       emptyDir: {}
     - name: buildkitd
@@ -33,28 +35,6 @@ spec:
     - name: local-tmp
       emptyDir: {}
   initContainers:
-    - name: login
-      image: public.ecr.aws/aws-cli/aws-cli:2.44.2
-      command: ["/bin/sh", "-c"]
-      args:
-        - |
-          set -e
-          pw=$(aws ecr get-login-password --region __REGION__)
-          auth=$(printf 'AWS:%s' "$pw" | base64 | tr -d '\n')
-          printf '{"auths":{"%s":{"auth":"%s"}}}' "__ECR_REGISTRY__" "$auth" > /cfg/config.json
-      env:
-        - name: HOME
-          value: /tmp
-      volumeMounts:
-        - {name: docker-config, mountPath: /cfg}
-        - {name: tmp, mountPath: /tmp}
-      securityContext:
-        readOnlyRootFilesystem: true
-        allowPrivilegeEscalation: false
-        capabilities: {drop: [ALL]}
-      resources:
-        requests: {cpu: 50m, memory: 128Mi}
-        limits: {cpu: 500m, memory: 256Mi}
     - name: dockerfile
       image: public.ecr.aws/docker/library/busybox:1.38.0
       command: ["/bin/sh", "-c"]
@@ -72,24 +52,20 @@ spec:
   containers:
     - name: build
       image: moby/buildkit:v0.35.2-rootless
-      command: ["buildctl-daemonless.sh"]
+      command: ["/bin/sh", "-c"]
       args:
-        - build
-        - --frontend
-        - dockerfile.v0
-        - --local
-        - context=/workspace
-        - --local
-        - dockerfile=/workspace
-        - --output
-        - type=image,name=__ECR_IMAGE__,push=true
+        - |
+          set -e
+          buildctl-daemonless.sh build --frontend dockerfile.v0 \
+            --local context=/workspace --local dockerfile=/workspace \
+            --output type=docker,name=precheck-build:local,dest=/out/image.tar
+          ls -l /out/image.tar
+          echo BUILD_OK
       env:
         - name: BUILDKITD_FLAGS
           value: --oci-worker-no-process-sandbox
-        - name: DOCKER_CONFIG
-          value: /cfg
       volumeMounts:
-        - {name: docker-config, mountPath: /cfg, readOnly: true}
+        - {name: out, mountPath: /out}
         - {name: workspace, mountPath: /workspace, readOnly: true}
         - {name: buildkitd, mountPath: /home/user/.local/share/buildkit}
         - {name: run-user, mountPath: /run/user/1000}
