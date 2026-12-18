@@ -35,6 +35,7 @@ README "처음 시작하는 순서"를 날짜와 확인 항목으로 다시 묶�
 - ☐ `AWS_PROFILE=bootcamp make precheck-preflight ENV=edu`. [실패]가 있으면 적용하지 않는다.
   - `iam:CreateRole`이 거부면 `envs/edu.tfvars`에 `enable_work_hours_schedule = false` 등(README "스케줄러 IAM 역할을 만들 수 없을 때"), `docs/required-permissions.md`로 권한을 요청한다.
 - ☐ (사람) Bedrock Haiku 5.5 사용 신청, 한도 증가 신청(온디맨드 16, Spot 12).
+- ☐ (사람) 교육용 계정에서 Site-to-Site VPN을 만들 수 있는지 확인한다(VPC 콘솔 → Site-to-Site VPN 연결 화면이 열리는지, 계정 설정·SCP로 막혀 있지 않은지). 12/22 계정은 계정 설정으로 VPN이 막혀 있어 그날만 풀고 시험한다. 교육용 계정도 막혀 있으면 시연 구조를 다시 정해야 하므로 일찍 확인한다.
 
 ## 3. 1/12(화): 본 배포
 
@@ -44,7 +45,7 @@ README "처음 시작하는 순서"를 날짜와 확인 항목으로 다시 묶�
 - ☐ `AWS_PROFILE=bootcamp make precheck-apply ENV=edu` (또는 main에서 Actions → terraform → Run workflow).
 - ☐ `terraform output ha_status`: NAT 3개, RDS multi_az true, 노드 SPOT 6대, 노드 서브넷 3개.
 - ☐ (사람) Billing 콘솔 → 비용 할당 태그에서 `Component` 활성화(첫 apply 직후).
-- ☐ `AWS_PROFILE=bootcamp SKIP_SCHEDULE=1 make precheck-verify ENV=edu` (스케줄은 저녁에 실제로 돈다).
+- ☐ `AWS_PROFILE=bootcamp SKIP_SCHEDULE=1 make precheck-verify ENV=edu` (스케줄은 저녁에 실제로 돈다). VPN 터널, ERP 어댑터 → 시연 ERP, 시연 EC2 → 내부 ALB도 본다(12/22에 VPN을 못 켰다면 여기서 처음 확인한다). FAIL이면 [precheck.md](precheck.md) "FAIL이 나면"의 VPN 줄.
 - ☐ 중앙 연결 시험(12/22에서 옮김, 아래 4의 `root.yaml` 적용 **전**): 중앙 운영 계정이 떠 있고 중앙 `make precheck-verify ENV=prod`가 `link.env`를 만든 뒤, `AWS_PROFILE=bootcamp LINK_ENV=<중앙 레포>/precheck-results/prod/link.env make precheck-link ENV=edu`. 계약(manifest 형식, 인증 헤더, 서명)에 문제가 있으면 1/22 전에 고칠 수 있게 첫날 한다.
 
 ## 4. 1/12: 비밀 값과 배포 레포 연결

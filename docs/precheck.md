@@ -7,6 +7,8 @@
 - GuardDuty는 켜지 않는다(`enable_guardduty = false`).
 - 3개 영역·노드 6대·RDS Multi-AZ는 본 배포와 같게 둔다.
 - 스케줄은 끄고(`enable_work_hours_schedule = false`) 당일 수동으로 시험한다.
+- **VPN은 켜고 시험한다**(`enable_vpn = true`). 12/22 계정은 계정 설정으로 Site-to-Site VPN이 막혀 있다(풀면 지출 한도가 사라진다). 계정 주인이 **09:00 전에 풀고, 고객사 leftovers가 남은 VPN 없음을 낸 뒤(13:00쯤) 다시 막는다**. VPN 연결을 지우기 전에 막으면 삭제가 막힐 수 있다. 1/12부터 이 계정은 중앙 운영용이라 VPN을 다시 풀 일은 없다.
+  - 당일 풀지 못하면 `enable_vpn = false`로 한다. `30_verify`가 VPN 터널, ERP 어댑터 → 시연 ERP, 시연 EC2 → 내부 ALB를 SKIP(이유 표시)하고 시연 EC2 안에서 ERP 2종 응답만 본다. 그때 VPN 경로는 1/12 교육용 계정 첫날 확인한다([runbook.md](runbook.md) 3).
 - 같은 날 지우고 다시 만들 수 있게 아래 값을 쓴다(`envs/precheck.tfvars.example`). `20_apply`·`90_destroy`가 이 값이 정확히 들어 있는지 보고, 없으면 멈춘다(복구 기간은 apply 때 state에 들어간 값으로 지우므로 apply 전에 본다). `90_destroy`는 destroy 뒤 `venfit-customer-a/`로 시작하는 삭제 대기 비밀 값을 바로 지운다.
 
   | 변수 | 사전 점검 | 본 배포(교육용) | 이유 |
@@ -28,7 +30,7 @@
 | 1 | 빈 계정에서 `plan` → `apply`, 바로 다시 `plan` | 오류 없음, 걸린 시간 기록, 두 번째 plan은 변경 0 |
 | 2 | EKS 1.35·AL2023 노드 6대, 애드온 | 영역마다 2대, Spot 확보, 애드온 모두 정상 |
 | 3 | IRSA | External Secrets가 비밀 값을 가져오고, 에이전트가 Haiku를 호출하고, 허용 안 한 모델은 거부됨 |
-| 4 | 네트워크 | VPN 터널 2개 UP, 시연 EC2 → 내부 ALB, ERP 어댑터 → 시연 ERP, SSM 포트 포워딩 |
+| 4 | 네트워크 | VPN 터널 2개 UP, 시연 EC2 → 내부 ALB, ERP 어댑터 → 시연 ERP, SSM 포트 포워딩. VPN을 못 켜면(`enable_vpn = false`) 앞의 셋은 SKIP, 대신 시연 EC2 안에서 ERP 2종 응답 |
 | 5 | 배포 경로 | Jenkins가 뜨고, 시험 작업이 IRSA로 ECR에 이미지를 푸시하고, Argo CD가 그 이미지로 테스트 앱 배포 |
 | 6 | 운영 | 스케줄(노드 0↔6, RDS·시연 EC2 중지·시작) 수동 실행, CloudTrail 기록, 예산 알림 |
 | 7 | 중앙 연결(**12/22에 하지 않음**, 1/12 주 첫날 교육용 계정에서) | 고객사 파드 → 중앙 배포 API: manifest 받기, KMS 공개 키로 서명 확인, 신호 1건 202 |
@@ -56,12 +58,14 @@
 | 시각 | 명령 | 하는 일 | 점검 표 |
 |---|---|---|---|
 | 전날까지 | 아래 "미리 할 일" | 한도·모델 사용 신청, CLI 설치, 프로필 등록 | |
+| 09:00 전 | (계정 주인) Site-to-Site VPN 제한 풀기 | 못 풀면 `envs/precheck.tfvars`에 `enable_vpn = false` | |
 | 09:00 | `make precheck-preflight` | 자격 증명, 리전, vCPU·EIP·VPC 한도, a·b·c t3.large, Bedrock 프로필, CLI 버전(조회만) | |
 | 09:15 | `make precheck-bootstrap` | **사전 점검 추적·Access Analyzer 역할 먼저**, 그다음 state 버킷, `backend.precheck.hcl` | |
 | 09:30 | `make precheck-apply` | 1차(클러스터) → 2차(애드온) → 다시 plan(변경 0). 약 1시간. 시각은 `precheck-results/precheck/apply-times.md` | 1 |
 | 10:40 | `make precheck-verify` | 노드·애드온, IRSA·Bedrock, VPN·ALB·ERP, ECR 푸시·Argo CD, CloudTrail·예산, 스케줄 수동(30분 넘게) | 2~6 |
 | 12:00 | `make precheck-permissions` | bootstrap이 만든 사전 점검 추적·역할로 실제 쓴 권한 뽑기(입력 값 없음, 추적을 지우기 전에) | |
 | 12:15 | `make precheck-destroy` → `make precheck-leftovers` | 로드 밸런서·볼륨 먼저, `terraform destroy`(30~40분). leftovers가 사전 점검 추적·역할도 지운다. 남은 유료 자원 찾기 | 8 |
+| 13:00 | (계정 주인) VPN 제한 다시 막기 | 고객사 leftovers에 VPN 연결·가상 프라이빗 게이트웨이·고객 게이트웨이가 남지 않은 것을 본 **뒤에** | |
 | 13:30 | (venfit-infra-central) `make precheck-preflight` → `bootstrap` → `apply` → `verify` → `permissions` → `destroy` → `leftovers` | 고객사를 **다 지운 뒤** 같은 계정에 중앙을 만들고 확인하고 지운다. 중앙 `docs/precheck.md` | |
 | 15:30 | 두 레포 state 버킷 | leftovers가 알려 준 명령으로 사람이 지운다 | |
 
