@@ -6,7 +6,7 @@
 #   4. 내부 ALB, VPN 터널, 시연 EC2 -> 내부 ALB(SSM Run Command), ERP 어댑터 자리 -> 시연 ERP
 #      VPN이 꺼져 있으면(enable_vpn = false, 12/22 계정) VPN을 지나는 세 항목은 SKIP하고 시연 EC2 안에서 ERP 2종만 본다
 #      네트워크 정책(VPC CNI)이 들어오는 방향·나가는 방향을 실제로 막는지(시험 네임스페이스 precheck-netpol)
-#   5. Jenkins 컨트롤러, ECR 푸시(Jenkins 에이전트 서비스 계정), BuildKit rootless 빌드·푸시, Argo CD로 테스트 앱 배포
+#   5. Jenkins 컨트롤러, ECR 푸시(Jenkins 에이전트 서비스 계정), BuildKit rootless 빌드(AWS 권한 없음), Argo CD로 테스트 앱 배포
 #   6. 스케줄 수동 실행(노드 0 -> 6, RDS·시연 EC2 중지 -> 시작), CloudTrail 기록, 예산
 #
 # 시험 매니페스트: precheck/manifests (공개 이미지만). 6번은 노드·RDS를 내렸다 올리므로 30분 넘게 걸린다.
@@ -170,15 +170,15 @@ if ! dry_skip "ECR 푸시"; then
   else result "ECR 푸시(jenkins-push IRSA)" FAIL "${RESULTS_DIR}/ecr-push.log, kubectl -n cicd logs precheck-ecr-push -c login"; fi
 fi
 
-# Jenkins 빌드 파드 틀(venfit-build)과 같은 방식: BuildKit rootless로 빌드해 ECR에 푸시
-BIMAGE="${REG}/${NAME_PREFIX}/backend:precheck-build-$(date +%Y%m%d%H%M%S)"
-apply_tmpl "$M/build-push.yaml" "REGION=${REGION}" "ECR_REGISTRY=${REG}" "ECR_IMAGE=${BIMAGE}"
+# Jenkins 빌드 파드 틀(venfit-build)과 같은 방식: AWS 권한 없이 BuildKit rootless로 빌드해 이미지 파일로만 만든다.
+# 푸시는 푸시 파드(venfit-push)가 한다. 그 권한은 위 ECR 푸시 시험이 확인한다.
+apply_tmpl "$M/build.yaml"
 if ! dry_skip "BuildKit 빌드"; then
-  out=$(pod_logs cicd precheck-build-push build)
-  echo "$out" > "${RESULTS_DIR}/build-push.log"
-  if aws ecr describe-images --repository-name "${NAME_PREFIX}/backend" --image-ids "imageTag=${BIMAGE##*:}" >/dev/null 2>&1; then
-    result "BuildKit rootless 빌드·푸시" PASS "${BIMAGE##*/}"
-  else result "BuildKit rootless 빌드·푸시" FAIL "${RESULTS_DIR}/build-push.log (docs/precheck.md \"FAIL이 나면\")"; fi
+  out=$(pod_logs cicd precheck-build build)
+  echo "$out" > "${RESULTS_DIR}/build.log"
+  if grep -q '^BUILD_OK$' <<<"$out"; then
+    result "BuildKit rootless 빌드(권한 없음)" PASS "precheck-build"
+  else result "BuildKit rootless 빌드(권한 없음)" FAIL "${RESULTS_DIR}/build.log (docs/precheck.md \"FAIL이 나면\")"; fi
 fi
 
 apply_tmpl "$M/argocd-application.yaml" "ECR_IMAGE=${IMAGE}"

@@ -148,44 +148,69 @@ locals {
   }
 }
 
-# 빌드 파드: jnlp(차트 기본) + buildkit + aws + trivy. 모두 사용자 1000(jnlp와 같게, 작업 공간을 같이 쓴다).
-#   buildkit: BuildKit rootless(특권 없음). Kaniko(GoogleContainerTools)는 2025-06 보관되어 쓰지 않는다.
-#             rootless는 seccomp·AppArmor를 풀어야 하고(unshare·mount), 쿠버네티스에는 systempaths=unconfined가 없어
-#             --oci-worker-no-process-sandbox로 돈다(BuildKit 공식 쿠버네티스 예시와 같다). 컨테이너 밖 권한은 없다.
-#   aws     : ECR 로그인(인증 파일을 /docker-config에 쓴다), SBOM을 S3 sbom에 올린다(IRSA jenkins-push)
-#   trivy   : 올린 이미지의 SBOM(CycloneDX)과 취약점 목록
+# 빌드와 푸시를 다른 파드로 나눈다(배포 계획서 12/18판 Jenkins 파이프라인, docs/ci-build.md).
+# 쿠버네티스는 AWS 권한(IRSA)을 파드 단위로만 주므로, 푸시 권한은 마지막 단계의 푸시 파드에만 둔다.
+#   venfit-build: AWS 권한 없음(서비스 계정 토큰도 안 붙임). 테스트·Semgrep·Trivy(비밀정보·IaC)·빌드(이미지 파일)·
+#                 취약점 검사·SBOM·차단 게이트. 이미지를 레지스트리에 올리지 않는다.
+#     buildkit: BuildKit rootless(특권 없음). Kaniko(GoogleContainerTools)는 2025-06 보관되어 쓰지 않는다.
+#               seccomp·AppArmor를 풀고 --oci-worker-no-process-sandbox로 돈다(공식 쿠버네티스 예시와 같다).
+#     trivy   : 소스의 비밀정보·IaC, 이미지 파일의 취약점·SBOM(CycloneDX)
+#     semgrep : 정적 분석
+#   venfit-push : 서비스 계정 jenkins-push(IRSA: 벤핏 앱 ECR 푸시, S3 sbom 쓰기). 게이트를 통과한 이미지 파일만 받는다.
+#     aws     : ECR 로그인 파일 만들기, SBOM을 다이제스트 이름으로 S3에
+#     skopeo  : 이미지 파일을 ECR에 올리고 다이제스트를 파일로 남긴다(--digestfile)
 # 출처: https://github.com/moby/buildkit/blob/v0.35.2/docs/rootless.md, examples/kubernetes/job.rootless.yaml
 locals {
-  jenkins_build_images = {
-    buildkit = "moby/buildkit:v0.35.2-rootless"        # https://hub.docker.com/r/moby/buildkit/tags (2026-12-10)
-    aws      = "public.ecr.aws/aws-cli/aws-cli:2.44.2" # 사전 점검 매니페스트와 같다
-    trivy    = "aquasec/trivy:0.77.0"                  # CI security 작업과 같은 버전
+  jenkins_ci_images = {
+    buildkit = "moby/buildkit:v0.35.2-rootless"          # https://hub.docker.com/r/moby/buildkit/tags (2026-12-10)
+    trivy    = "aquasec/trivy:0.77.0"                    # CI security 작업과 같은 버전
+    semgrep  = "semgrep/semgrep:1.190.0"                 # https://github.com/semgrep/semgrep/releases/tag/v1.190.0 (2026-12-17)
+    aws      = "public.ecr.aws/aws-cli/aws-cli:2.44.2"   # 사전 점검 매니페스트와 같다
+    skopeo   = "quay.io/skopeo/stable:v1.25.1-immutable" # https://quay.io/repository/skopeo/stable (바뀌지 않는 태그)
   }
-  jenkins_build_common = {
+  jenkins_ci_locked = {
     allowPrivilegeEscalation = false
     capabilities             = { drop = ["ALL"] }
+    readOnlyRootFilesystem   = true
+  }
+  jenkins_ci_pod_security = {
+    runAsNonRoot   = true
+    runAsUser      = 1000
+    runAsGroup     = 1000
+    fsGroup        = 1000
+    seccompProfile = { type = "RuntimeDefault" }
+  }
+  # 셸 하나로 대기하는 도구 컨테이너(Jenkins가 container('<이름>')으로 명령을 넣는다)
+  jenkins_ci_tool = {
+    for k, v in {
+      trivy   = { req = { cpu = "200m", memory = "512Mi" }, lim = { cpu = "1", memory = "1Gi" }, env = [{ name = "TRIVY_CACHE_DIR", value = "/tmp/trivy" }] }
+      semgrep = { req = { cpu = "200m", memory = "512Mi" }, lim = { cpu = "1", memory = "1536Mi" }, env = [{ name = "SEMGREP_SEND_METRICS", value = "off" }] }
+      aws     = { req = { cpu = "50m", memory = "128Mi" }, lim = { cpu = "500m", memory = "256Mi" }, env = [] }
+      skopeo  = { req = { cpu = "100m", memory = "128Mi" }, lim = { cpu = "1", memory = "512Mi" }, env = [] }
+      } : k => {
+      name            = k
+      image           = local.jenkins_ci_images[k]
+      command         = ["sleep"]
+      args            = ["infinity"]
+      env             = concat([{ name = "HOME", value = "/tmp" }, { name = "TMPDIR", value = "/tmp" }, { name = "DOCKER_CONFIG", value = "/docker-config" }], v.env)
+      securityContext = local.jenkins_ci_locked
+      volumeMounts    = [{ name = "tmp", mountPath = "/tmp" }, { name = "docker-config", mountPath = "/docker-config" }]
+      resources       = { requests = v.req, limits = v.lim }
+    }
   }
   jenkins_build_pod = {
     apiVersion = "v1"
     kind       = "Pod"
     spec = {
-      priorityClassName = "venfit-platform"
-      affinity          = local.jenkins_avoid_business
-      securityContext = {
-        runAsNonRoot   = true
-        runAsUser      = 1000
-        runAsGroup     = 1000
-        fsGroup        = 1000
-        seccompProfile = { type = "RuntimeDefault" }
-      }
+      priorityClassName            = "venfit-platform"
+      affinity                     = local.jenkins_avoid_business
+      automountServiceAccountToken = false
+      securityContext              = local.jenkins_ci_pod_security
       containers = [
         {
           name  = "buildkit"
-          image = local.jenkins_build_images.buildkit
+          image = local.jenkins_ci_images.buildkit
           args  = ["--oci-worker-no-process-sandbox"]
-          env = [
-            { name = "DOCKER_CONFIG", value = "/docker-config" },
-          ]
           # rootlesskit이 setuid 도구(newuidmap·newgidmap)로 사용자 이름공간을 만들므로
           # allowPrivilegeEscalation: false와 capabilities drop ALL을 두지 않는다(공식 예시와 같음). 사용자는 1000.
           securityContext = {
@@ -198,59 +223,35 @@ locals {
             { name = "run-user", mountPath = "/run/user/1000" },         # XDG_RUNTIME_DIR
             { name = "local-tmp", mountPath = "/home/user/.local/tmp" }, # TMPDIR
             { name = "tmp", mountPath = "/tmp" },
-            { name = "docker-config", mountPath = "/docker-config" },
           ]
           resources = {
             requests = { cpu = "500m", memory = "1Gi" }
             limits   = { cpu = "2", memory = "3Gi" }
           }
         },
-        {
-          name    = "aws"
-          image   = local.jenkins_build_images.aws
-          command = ["sleep"]
-          args    = ["infinity"]
-          env = [
-            { name = "HOME", value = "/tmp" },
-            { name = "DOCKER_CONFIG", value = "/docker-config" },
-          ]
-          securityContext = merge(local.jenkins_build_common, { readOnlyRootFilesystem = true })
-          volumeMounts = [
-            { name = "docker-config", mountPath = "/docker-config" },
-            { name = "tmp", mountPath = "/tmp" },
-          ]
-          resources = {
-            requests = { cpu = "50m", memory = "128Mi" }
-            limits   = { cpu = "500m", memory = "256Mi" }
-          }
-        },
-        {
-          name    = "trivy"
-          image   = local.jenkins_build_images.trivy
-          command = ["sleep"]
-          args    = ["infinity"]
-          env = [
-            { name = "HOME", value = "/tmp" },
-            { name = "DOCKER_CONFIG", value = "/docker-config" },
-            { name = "TRIVY_CACHE_DIR", value = "/tmp/trivy" },
-          ]
-          securityContext = merge(local.jenkins_build_common, { readOnlyRootFilesystem = true })
-          volumeMounts = [
-            { name = "docker-config", mountPath = "/docker-config", readOnly = true },
-            { name = "tmp", mountPath = "/tmp" },
-          ]
-          resources = {
-            requests = { cpu = "200m", memory = "512Mi" }
-            limits   = { cpu = "1", memory = "1Gi" }
-          }
-        },
+        local.jenkins_ci_tool.trivy,
+        local.jenkins_ci_tool.semgrep,
       ]
       volumes = [
         { name = "buildkitd", emptyDir = {} },
-        { name = "docker-config", emptyDir = { medium = "Memory", sizeLimit = "1Mi" } },
-        { name = "tmp", emptyDir = {} },
         { name = "run-user", emptyDir = {} },
         { name = "local-tmp", emptyDir = {} },
+        { name = "tmp", emptyDir = {} },
+        { name = "docker-config", emptyDir = { medium = "Memory", sizeLimit = "1Mi" } }, # 빈 채로 둔다(레지스트리 인증 없음)
+      ]
+    }
+  }
+  jenkins_push_pod = {
+    apiVersion = "v1"
+    kind       = "Pod"
+    spec = {
+      priorityClassName = "venfit-platform"
+      affinity          = local.jenkins_avoid_business
+      securityContext   = local.jenkins_ci_pod_security
+      containers        = [local.jenkins_ci_tool.aws, local.jenkins_ci_tool.skopeo]
+      volumes = [
+        { name = "tmp", emptyDir = {} },
+        { name = "docker-config", emptyDir = { medium = "Memory", sizeLimit = "1Mi" } },
       ]
     }
   }
@@ -273,20 +274,29 @@ resource "helm_release" "jenkins" {
     agent = {
       containerCap      = 1
       yamlMergeStrategy = "merge"
+      # 기본 에이전트와 빌드 파드는 푸시 권한(jenkins-push)을 갖지 않는다. 네임스페이스 기본 서비스 계정, 토큰 없음
+      useDefaultServiceAccount = false
       yamlTemplate = yamlencode({
         spec = {
-          priorityClassName = "venfit-platform"
-          affinity          = local.jenkins_avoid_business
+          priorityClassName            = "venfit-platform"
+          affinity                     = local.jenkins_avoid_business
+          automountServiceAccountToken = false
         }
       })
     }
-    # 이미지 빌드용 파드 틀. Jenkinsfile에서 agent { label 'venfit-build' }로 쓴다(docs/ci-build.md).
-    # 기본 에이전트 설정(서비스 계정 jenkins-push, 동시 1개)을 물려받는다. yamlTemplate은 통째로 바뀌므로 우선순위·노드 분리를 다시 적는다.
+    # Jenkinsfile에서 stage마다 agent { label 'venfit-build' } / agent { label 'venfit-push' }로 쓴다(docs/ci-build.md).
+    # 기본 에이전트 설정(동시 1개)을 물려받는다. yamlTemplate은 통째로 바뀌므로 우선순위·노드 분리를 다시 적는다.
     additionalAgents = {
       venfit-build = {
         podName             = "venfit-build"
         customJenkinsLabels = ["venfit-build"]
         yamlTemplate        = yamlencode(local.jenkins_build_pod)
+      }
+      venfit-push = {
+        podName             = "venfit-push"
+        customJenkinsLabels = ["venfit-push"]
+        serviceAccount      = "jenkins-push" # IRSA는 이 파드만
+        yamlTemplate        = yamlencode(local.jenkins_push_pod)
       }
     }
   })]

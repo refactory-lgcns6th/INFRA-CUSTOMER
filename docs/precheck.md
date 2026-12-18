@@ -31,7 +31,7 @@
 | 2 | EKS 1.35·AL2023 노드 6대, 애드온 | 영역마다 2대, Spot 확보, 애드온 모두 정상 |
 | 3 | IRSA | External Secrets가 비밀 값을 가져오고, 에이전트가 Haiku를 호출하고, 허용 안 한 모델은 거부됨 |
 | 4 | 네트워크 | VPN 터널 2개 UP, 시연 EC2 → 내부 ALB, ERP 어댑터 → 시연 ERP, SSM 포트 포워딩, 네트워크 정책 차단(들어오는·나가는 방향, 시험 네임스페이스 `precheck-netpol`). VPN을 못 켜면(`enable_vpn = false`) 앞의 셋은 SKIP, 대신 시연 EC2 안에서 ERP 2종 응답 |
-| 5 | 배포 경로 | Jenkins가 뜨고, 시험 작업이 IRSA로 ECR에 이미지를 푸시하고, BuildKit rootless가 특권 없이 빌드해 푸시하고, Argo CD가 그 이미지로 테스트 앱 배포 |
+| 5 | 배포 경로 | Jenkins가 뜨고, 시험 작업이 IRSA로 ECR에 이미지를 푸시하고, BuildKit rootless가 특권·AWS 권한 없이 빌드하고(푸시는 하지 않음), Argo CD가 그 이미지로 테스트 앱 배포 |
 | 6 | 운영 | 스케줄(노드 0↔6, RDS·시연 EC2 중지·시작) 수동 실행, CloudTrail 기록, 예산 알림 |
 | 7 | 중앙 연결(**12/22에 하지 않음**, 1/12 주 첫날 교육용 계정에서) | 고객사 파드 → 중앙 배포 API: manifest 받기, KMS 공개 키로 서명 확인, 신호 1건 202 |
 | 8 | 정리 | `terraform destroy` 후 콘솔에 NAT·EIP·EBS·로드 밸런서·VPN·RDS 스냅샷·로그 그룹이 남지 않음 |
@@ -134,7 +134,7 @@
 | ERP 어댑터 → 시연 ERP | VPN 터널, 시연 EC2 보안 그룹, `docker ps`(ERP 빌드에 10분쯤) |
 | 네트워크 정책 | `precheck-results/precheck/netpol.log`. 허용 파드도 못 닿으면 서버 파드(`kubectl -n precheck-netpol describe pod netpol-server`). 막혀야 할 파드가 닿으면 VPC CNI 애드온 설정 `enableNetworkPolicy`(eks.tf)와 `kubectl -n kube-system get ds aws-node`의 네트워크 정책 에이전트 컨테이너 |
 | ECR 푸시 | `kubectl -n cicd logs precheck-ecr-push -c login`(IRSA), `-c push`(저장소 이름, 태그 중복) |
-| BuildKit 빌드·푸시 | `precheck-results/precheck/build-push.log`, `kubectl -n cicd describe pod precheck-build-push`. `newuidmap`·`user namespace` 오류면 노드의 사용자 이름공간 설정, `read-only file system`이면 `build-push.yaml`과 `eks_addons.tf` 빌드 컨테이너의 `readOnlyRootFilesystem`을 false로 바꿔 다시 본다(Trivy KSV-0014 예외를 이유와 함께 `.trivyignore`에), 로그인 오류면 ECR 푸시 항목과 같다 |
+| BuildKit 빌드 | `precheck-results/precheck/build.log`, `kubectl -n cicd describe pod precheck-build`. `newuidmap`·`user namespace` 오류면 노드의 사용자 이름공간 설정, `read-only file system`이면 `build.yaml`과 `eks_addons.tf` 빌드 컨테이너의 `readOnlyRootFilesystem`을 false로 바꿔 다시 본다(Trivy KSV-0014 예외를 이유와 함께 `.trivyignore`에) |
 | Argo CD 테스트 앱 | `kubectl -n argocd describe application precheck-app`(main에 `precheck/manifests/argocd-app`이 있는지) |
 | 내부 ALB | `kubectl -n kube-system logs deploy/aws-load-balancer-controller`(서브넷 태그, IRSA) |
 | 시연 EC2 → 내부 ALB | VPN 경로 전파, ALB 보안 그룹이 `onprem_cidr`을 받는지 |

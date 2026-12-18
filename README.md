@@ -108,7 +108,7 @@ make precheck-leftovers  ENV=<환경>   # 99 사전 점검 추적·역할 지우
   - 컨트롤러 데이터는 gp3 10Gi 볼륨. **EBS 볼륨은 처음 만든 영역에 묶이므로 컨트롤러는 그 영역 노드에만 뜬다.** 그 영역이 멈추면 Jenkins도 멈춘다(업무 서비스에는 영향 없음).
   - AWS를 쓰는 1/12부터 자동 CI가 돈다. 그 전에는 각자 노트북에서 빌드·E2E를 한다.
 - Argo CD도 PriorityClass `venfit-platform`(`global.priorityClassName`).
-- 이미지 빌드는 Jenkins 파드 틀 `venfit-build`(BuildKit rootless + aws-cli + Trivy)로 한다. Jenkinsfile 예시와 결정 이유는 [docs/ci-build.md](docs/ci-build.md).
+- 이미지는 Jenkins 파드 틀 두 개로 만든다. `venfit-build`(AWS 권한 없음: Semgrep, Trivy, BuildKit rootless 빌드, 게이트)가 이미지 파일을 만들고, `venfit-push`(IRSA `jenkins-push`만)가 ECR에 올려 다이제스트를 남긴다. Jenkinsfile 예시와 결정 이유는 [docs/ci-build.md](docs/ci-build.md).
 - Argo CD·Jenkins 화면은 ClusterIP라 밖에서 바로 열 수 없다. `kubectl port-forward`로 연다.
   ```
   kubectl -n argocd port-forward svc/argo-cd-argocd-server 8080:80

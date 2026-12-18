@@ -71,7 +71,7 @@ run kubectl -n argocd delete application --all --wait=true --timeout=300s
 run kubectl delete ingress --all-namespaces --all --wait=true --timeout=300s
 run kubectl delete service --all-namespaces --field-selector spec.type=LoadBalancer --wait=true --timeout=300s
 run kubectl delete namespace precheck-app precheck-netpol venfit-app venfit-agent venfit-erp --ignore-not-found --wait=true --timeout=300s
-run kubectl -n cicd delete pod precheck-ecr-push precheck-build-push --ignore-not-found
+run kubectl -n cicd delete pod precheck-ecr-push precheck-build --ignore-not-found
 
 log "2) 볼륨(PVC) 지우기: Jenkins 등"
 run kubectl delete pvc --all-namespaces --all --wait=true --timeout=300s
