@@ -46,6 +46,9 @@ module "eks" {
       subnet_ids = module.vpc.private_subnets
       disk_size  = 30
       tags       = { Component = "nodes" } # 노드 EC2·EBS에도 붙는다
+      # 노드 교체(AMI 패치, 설정 변경) 때 한 번에 내려가는 비율. 6대면 2대씩. 모듈 기본값과 같지만 명시한다.
+      # 패치 주기와 방법은 docs/node-patching.md
+      update_config = { max_unavailable_percentage = 33 }
     }
   }
 }
