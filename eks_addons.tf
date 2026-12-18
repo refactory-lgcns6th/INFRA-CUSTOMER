@@ -148,6 +148,114 @@ locals {
   }
 }
 
+# 빌드 파드: jnlp(차트 기본) + buildkit + aws + trivy. 모두 사용자 1000(jnlp와 같게, 작업 공간을 같이 쓴다).
+#   buildkit: BuildKit rootless(특권 없음). Kaniko(GoogleContainerTools)는 2025-06 보관되어 쓰지 않는다.
+#             rootless는 seccomp·AppArmor를 풀어야 하고(unshare·mount), 쿠버네티스에는 systempaths=unconfined가 없어
+#             --oci-worker-no-process-sandbox로 돈다(BuildKit 공식 쿠버네티스 예시와 같다). 컨테이너 밖 권한은 없다.
+#   aws     : ECR 로그인(인증 파일을 /docker-config에 쓴다), SBOM을 S3 sbom에 올린다(IRSA jenkins-push)
+#   trivy   : 올린 이미지의 SBOM(CycloneDX)과 취약점 목록
+# 출처: https://github.com/moby/buildkit/blob/v0.35.2/docs/rootless.md, examples/kubernetes/job.rootless.yaml
+locals {
+  jenkins_build_images = {
+    buildkit = "moby/buildkit:v0.35.2-rootless"        # https://hub.docker.com/r/moby/buildkit/tags (2026-12-10)
+    aws      = "public.ecr.aws/aws-cli/aws-cli:2.44.2" # 사전 점검 매니페스트와 같다
+    trivy    = "aquasec/trivy:0.77.0"                  # CI security 작업과 같은 버전
+  }
+  jenkins_build_common = {
+    allowPrivilegeEscalation = false
+    capabilities             = { drop = ["ALL"] }
+  }
+  jenkins_build_pod = {
+    apiVersion = "v1"
+    kind       = "Pod"
+    spec = {
+      priorityClassName = "venfit-platform"
+      affinity          = local.jenkins_avoid_business
+      securityContext = {
+        runAsNonRoot   = true
+        runAsUser      = 1000
+        runAsGroup     = 1000
+        fsGroup        = 1000
+        seccompProfile = { type = "RuntimeDefault" }
+      }
+      containers = [
+        {
+          name  = "buildkit"
+          image = local.jenkins_build_images.buildkit
+          args  = ["--oci-worker-no-process-sandbox"]
+          env = [
+            { name = "DOCKER_CONFIG", value = "/docker-config" },
+          ]
+          # rootlesskit이 setuid 도구(newuidmap·newgidmap)로 사용자 이름공간을 만들므로
+          # allowPrivilegeEscalation: false와 capabilities drop ALL을 두지 않는다(공식 예시와 같음). 사용자는 1000.
+          securityContext = {
+            readOnlyRootFilesystem = true
+            seccompProfile         = { type = "Unconfined" }
+            appArmorProfile        = { type = "Unconfined" }
+          }
+          volumeMounts = [
+            { name = "buildkitd", mountPath = "/home/user/.local/share/buildkit" },
+            { name = "run-user", mountPath = "/run/user/1000" },         # XDG_RUNTIME_DIR
+            { name = "local-tmp", mountPath = "/home/user/.local/tmp" }, # TMPDIR
+            { name = "tmp", mountPath = "/tmp" },
+            { name = "docker-config", mountPath = "/docker-config" },
+          ]
+          resources = {
+            requests = { cpu = "500m", memory = "1Gi" }
+            limits   = { cpu = "2", memory = "3Gi" }
+          }
+        },
+        {
+          name    = "aws"
+          image   = local.jenkins_build_images.aws
+          command = ["sleep"]
+          args    = ["infinity"]
+          env = [
+            { name = "HOME", value = "/tmp" },
+            { name = "DOCKER_CONFIG", value = "/docker-config" },
+          ]
+          securityContext = merge(local.jenkins_build_common, { readOnlyRootFilesystem = true })
+          volumeMounts = [
+            { name = "docker-config", mountPath = "/docker-config" },
+            { name = "tmp", mountPath = "/tmp" },
+          ]
+          resources = {
+            requests = { cpu = "50m", memory = "128Mi" }
+            limits   = { cpu = "500m", memory = "256Mi" }
+          }
+        },
+        {
+          name    = "trivy"
+          image   = local.jenkins_build_images.trivy
+          command = ["sleep"]
+          args    = ["infinity"]
+          env = [
+            { name = "HOME", value = "/tmp" },
+            { name = "DOCKER_CONFIG", value = "/docker-config" },
+            { name = "TRIVY_CACHE_DIR", value = "/tmp/trivy" },
+          ]
+          securityContext = merge(local.jenkins_build_common, { readOnlyRootFilesystem = true })
+          volumeMounts = [
+            { name = "docker-config", mountPath = "/docker-config", readOnly = true },
+            { name = "tmp", mountPath = "/tmp" },
+          ]
+          resources = {
+            requests = { cpu = "200m", memory = "512Mi" }
+            limits   = { cpu = "1", memory = "1Gi" }
+          }
+        },
+      ]
+      volumes = [
+        { name = "buildkitd", emptyDir = {} },
+        { name = "docker-config", emptyDir = { medium = "Memory", sizeLimit = "1Mi" } },
+        { name = "tmp", emptyDir = {} },
+        { name = "run-user", emptyDir = {} },
+        { name = "local-tmp", emptyDir = {} },
+      ]
+    }
+  }
+}
+
 resource "helm_release" "jenkins" {
   count            = var.install_k8s_addons ? 1 : 0
   name             = "jenkins"
@@ -171,6 +279,15 @@ resource "helm_release" "jenkins" {
           affinity          = local.jenkins_avoid_business
         }
       })
+    }
+    # 이미지 빌드용 파드 틀. Jenkinsfile에서 agent { label 'venfit-build' }로 쓴다(docs/ci-build.md).
+    # 기본 에이전트 설정(서비스 계정 jenkins-push, 동시 1개)을 물려받는다. yamlTemplate은 통째로 바뀌므로 우선순위·노드 분리를 다시 적는다.
+    additionalAgents = {
+      venfit-build = {
+        podName             = "venfit-build"
+        customJenkinsLabels = ["venfit-build"]
+        yamlTemplate        = yamlencode(local.jenkins_build_pod)
+      }
     }
   })]
 
