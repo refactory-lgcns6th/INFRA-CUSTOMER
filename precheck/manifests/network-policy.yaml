@@ -1,0 +1,187 @@
+# VPC CNI 네트워크 정책이 실제로 막는지 본다(eks.tf vpc-cni enableNetworkPolicy).
+# 실제 정책(venfit-deploy platform/overlays/customer-a/network-policies.yaml)은 사전 점검에서 적용하지 않으므로
+# 따로 만든 네임스페이스에서 같은 방식(기본 거부 + 필요한 것만 열기)으로 시험한다.
+#
+#   서버(httpd 8080) ← 라벨 netpol-role: allowed 인 파드만 들어올 수 있다
+#   netpol-allowed       : 라벨 있음                 → 닿아야 한다(서버가 살아 있다는 기준)
+#   netpol-blocked       : 라벨 없음                 → 막혀야 한다(들어오는 방향)
+#   netpol-egress-denied : 라벨 있음, 나가는 방향은 DNS만 → 막혀야 한다(나가는 방향)
+#
+# 클라이언트는 정책이 파드에 적용될 시간을 두고(20초) 시작한다. 결과는 로그 한 줄: REACHED 또는 BLOCKED.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: precheck-netpol
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: server-allow-labeled
+  namespace: precheck-netpol
+spec:
+  podSelector:
+    matchLabels: {app: netpol-server}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {netpol-role: allowed}
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-dns-only
+  namespace: precheck-netpol
+spec:
+  podSelector:
+    matchLabels: {netpol-egress: deny}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: netpol-server
+  namespace: precheck-netpol
+spec:
+  selector: {app: netpol-server}
+  ports:
+    - {port: 8080, targetPort: 8080}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: netpol-server
+  namespace: precheck-netpol
+  labels: {app: netpol-server}
+spec:
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: web
+      image: public.ecr.aws/docker/library/busybox:1.38.0
+      command: ["/bin/sh", "-c"]
+      args: ["mkdir -p /tmp/www && echo netpol-ok > /tmp/www/index.html && exec httpd -f -p 8080 -h /tmp/www"]
+      ports:
+        - containerPort: 8080
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {cpu: 100m, memory: 64Mi}
+  volumes:
+    - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: netpol-allowed
+  namespace: precheck-netpol
+  labels: {netpol-role: allowed}
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: try
+      image: public.ecr.aws/docker/library/busybox:1.38.0
+      command: ["/bin/sh", "-c"]
+      # 서버가 늦게 뜰 수 있어 여러 번 시도한다. 한 번이라도 닿으면 REACHED
+      args:
+        - |
+          sleep 20
+          for _ in 1 2 3 4 5 6; do
+            if wget -q -T 5 -O /dev/null http://netpol-server:8080/; then echo REACHED; exit 0; fi
+            sleep 5
+          done
+          echo BLOCKED
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {cpu: 100m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: netpol-blocked
+  namespace: precheck-netpol
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: try
+      image: public.ecr.aws/docker/library/busybox:1.38.0
+      command: ["/bin/sh", "-c"]
+      # 한 번이라도 닿으면 정책이 안 먹은 것이다
+      args:
+        - |
+          sleep 20
+          for _ in 1 2 3; do
+            if wget -q -T 5 -O /dev/null http://netpol-server:8080/; then echo REACHED; exit 0; fi
+          done
+          echo BLOCKED
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {cpu: 100m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: netpol-egress-denied
+  namespace: precheck-netpol
+  labels: {netpol-role: allowed, netpol-egress: deny}
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: try
+      image: public.ecr.aws/docker/library/busybox:1.38.0
+      command: ["/bin/sh", "-c"]
+      # 서버는 이 파드를 받아 주지만(라벨 있음) 이 파드의 나가는 방향이 DNS만 열려 있어 막혀야 한다
+      args:
+        - |
+          sleep 20
+          for _ in 1 2 3; do
+            if wget -q -T 5 -O /dev/null http://netpol-server:8080/; then echo REACHED; exit 0; fi
+          done
+          echo BLOCKED
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {cpu: 100m, memory: 64Mi}

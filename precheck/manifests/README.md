@@ -9,6 +9,7 @@
 | `bedrock-test.yaml` | 에이전트 역할로 Haiku 5.5 호출 1회, 허용 안 한 모델(Sonnet 5.5) 거부 | `public.ecr.aws/aws-cli/aws-cli:2.44.2` |
 | `external-secret.yaml` | `secret-reader` + SecretStore로 비밀 값 `central` 가져오기 | - |
 | `erp-reach.yaml` | `venfit-erp`에서 VPN 너머 시연 ERP 포트에 닿는지 | `public.ecr.aws/docker/library/busybox:1.38.0` |
+| `network-policy.yaml` | VPC CNI 네트워크 정책이 막는지: 네임스페이스 `precheck-netpol`에서 라벨 있는 파드만 서버에 닿고, 라벨 없는 파드와 나가는 방향을 DNS만 연 파드는 막힌다 | `public.ecr.aws/docker/library/busybox:1.38.0` |
 | `ecr-push.yaml` | Jenkins 에이전트 서비스 계정(`cicd:jenkins-push`)으로 ECR에 이미지 푸시 | `aws-cli:2.44.2`, `gcr.io/go-containerregistry/crane:v0.22.1` |
 | `link-test.yaml` | 중앙 연결 시험(`50_link.sh`): Secret `precheck-central` 값으로 중앙 배포 API 호출, manifest 서명 확인, 신호 1건. 코드는 `precheck/link/link_test.py`(ConfigMap) | `public.ecr.aws/docker/library/python:3.13.18-alpine` |
 | `argocd-app/` | 테스트 앱(busybox httpd, root 아님, 8080) + 내부 ALB Ingress. Argo CD가 이 폴더를 main에서 읽는다 | 푸시한 ECR 이미지(원본 `public.ecr.aws/docker/library/busybox:1.38.0`) |
