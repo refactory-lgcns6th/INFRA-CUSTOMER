@@ -35,7 +35,7 @@ README "처음 시작하는 순서"를 날짜와 확인 항목으로 다시 묶�
 - ☐ `AWS_PROFILE=bootcamp make precheck-preflight ENV=edu`. [실패]가 있으면 적용하지 않는다.
   - `iam:CreateRole`이 거부면 `envs/edu.tfvars`에 `enable_work_hours_schedule = false` 등(README "스케줄러 IAM 역할을 만들 수 없을 때"), `docs/required-permissions.md`로 권한을 요청한다.
 - ☐ (사람) Bedrock Haiku 5.5 사용 신청, 한도 증가 신청(온디맨드 16, Spot 12).
-- ☐ (사람) 교육용 계정에서 Site-to-Site VPN을 만들 수 있는지 확인한다(VPC 콘솔 → Site-to-Site VPN 연결 화면이 열리는지, 계정 설정·SCP로 막혀 있지 않은지). 12/22 계정은 계정 설정으로 VPN이 막혀 있어 그날만 풀고 시험한다. 교육용 계정도 막혀 있으면 시연 구조를 다시 정해야 하므로 일찍 확인한다.
+- ☐ (사람) 교육용 계정에서 Site-to-Site VPN을 만들 수 있는지 확인한다(VPC 콘솔 → Site-to-Site VPN 연결 화면이 열리는지, 계정 설정·SCP로 막혀 있지 않은지). 교육용 계정이 막혀 있으면 시연 구조를 다시 정해야 하므로 일찍 확인한다.
 
 ## 3. 1/12(화): 본 배포
 
