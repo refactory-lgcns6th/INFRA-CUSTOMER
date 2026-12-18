@@ -65,6 +65,8 @@ for c in terraform kubectl helm aws session-manager-plugin; do
     bad "${c} 없음. 설치한다(README \"팀원 접속\", docs/precheck.md)."
   fi
 done
+if "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' 2>/dev/null; then ok "python ${PY} ($("$PY" --version 2>&1))"
+else bad "실행되는 Python 3.8 이상이 없다. Windows는 설정 → 앱 → 고급 앱 설정 → 앱 실행 별칭에서 python 별칭을 끄거나 Python을 설치한다."; fi
 tfv=$(terraform version -json 2>/dev/null | "$PY" -c 'import json,sys;print(json.load(sys.stdin)["terraform_version"])' 2>/dev/null)
 case "$tfv" in
   1.[0-9].*|"") bad "terraform 1.10 이상이 필요하다(S3 잠금 파일 use_lockfile). 지금: ${tfv:-없음}" ;;
