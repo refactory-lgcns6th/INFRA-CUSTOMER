@@ -5,6 +5,7 @@
 #   3. IRSA: 비밀 값 가져오기(External Secrets), Bedrock Haiku 호출 1회, 허용 안 한 모델 거부
 #   4. 내부 ALB, VPN 터널, 시연 EC2 -> 내부 ALB(SSM Run Command), ERP 어댑터 자리 -> 시연 ERP
 #      VPN이 꺼져 있으면(enable_vpn = false, 12/22 계정) VPN을 지나는 세 항목은 SKIP하고 시연 EC2 안에서 ERP 2종만 본다
+#      네트워크 정책(VPC CNI)이 들어오는 방향·나가는 방향을 실제로 막는지(시험 네임스페이스 precheck-netpol)
 #   5. Jenkins 컨트롤러, ECR 푸시(Jenkins 에이전트 서비스 계정), Argo CD로 테스트 앱 배포
 #   6. 스케줄 수동 실행(노드 0 -> 6, RDS·시연 EC2 중지 -> 시작), CloudTrail 기록, 예산
 #
@@ -136,6 +137,24 @@ if [ "$VPN_OFF" -eq 0 ] && ! dry_skip "ERP 어댑터 -> 시연 ERP"; then
   out=$(pod_logs venfit-erp precheck-erp-reach)
   if [ "$(grep -c REACH_OK <<< "$out")" = "2" ]; then result "venfit-erp -> 시연 ERP 2종" PASS "VPN 너머 응답"
   else result "venfit-erp -> 시연 ERP 2종" FAIL "$(tr '\n' ' ' <<< "$out")"; fi
+fi
+
+# 네트워크 정책(VPC CNI): 시험 네임스페이스에서 허용한 파드만 들어오고, 나가는 방향 거부가 먹는지
+apply_tmpl "$M/network-policy.yaml"
+if ! dry_skip "네트워크 정책"; then
+  np_ok=$(pod_logs precheck-netpol netpol-allowed)
+  np_in=$(pod_logs precheck-netpol netpol-blocked)
+  np_out=$(pod_logs precheck-netpol netpol-egress-denied)
+  printf 'allowed: %s\nblocked: %s\negress-denied: %s\n' "$np_ok" "$np_in" "$np_out" > "${RESULTS_DIR}/netpol.log"
+  if [ "$np_ok" != "REACHED" ]; then
+    result "네트워크 정책(들어오는 방향)" FAIL "허용한 파드도 못 닿음(${np_ok:-출력 없음}): kubectl -n precheck-netpol describe pod netpol-server"
+    result "네트워크 정책(나가는 방향)" FAIL "기준 파드가 못 닿아 판단 못 함"
+  else
+    if [ "$np_in" = "BLOCKED" ]; then result "네트워크 정책(들어오는 방향)" PASS "허용 파드만 닿음, 라벨 없는 파드 막힘"
+    else result "네트워크 정책(들어오는 방향)" FAIL "라벨 없는 파드가 닿음: kubectl -n kube-system get ds aws-node -o yaml | grep -i network-policy"; fi
+    if [ "$np_out" = "BLOCKED" ]; then result "네트워크 정책(나가는 방향)" PASS "DNS만 연 파드가 서버에 못 닿음"
+    else result "네트워크 정책(나가는 방향)" FAIL "나가는 방향 거부가 안 먹음: ${RESULTS_DIR}/netpol.log"; fi
+  fi
 fi
 
 # ---------- 5. 배포 경로 ----------

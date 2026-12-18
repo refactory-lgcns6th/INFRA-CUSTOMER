@@ -30,7 +30,7 @@
 | 1 | 빈 계정에서 `plan` → `apply`, 바로 다시 `plan` | 오류 없음, 걸린 시간 기록, 두 번째 plan은 변경 0 |
 | 2 | EKS 1.35·AL2023 노드 6대, 애드온 | 영역마다 2대, Spot 확보, 애드온 모두 정상 |
 | 3 | IRSA | External Secrets가 비밀 값을 가져오고, 에이전트가 Haiku를 호출하고, 허용 안 한 모델은 거부됨 |
-| 4 | 네트워크 | VPN 터널 2개 UP, 시연 EC2 → 내부 ALB, ERP 어댑터 → 시연 ERP, SSM 포트 포워딩. VPN을 못 켜면(`enable_vpn = false`) 앞의 셋은 SKIP, 대신 시연 EC2 안에서 ERP 2종 응답 |
+| 4 | 네트워크 | VPN 터널 2개 UP, 시연 EC2 → 내부 ALB, ERP 어댑터 → 시연 ERP, SSM 포트 포워딩, 네트워크 정책 차단(들어오는·나가는 방향, 시험 네임스페이스 `precheck-netpol`). VPN을 못 켜면(`enable_vpn = false`) 앞의 셋은 SKIP, 대신 시연 EC2 안에서 ERP 2종 응답 |
 | 5 | 배포 경로 | Jenkins가 뜨고, 시험 작업이 IRSA로 ECR에 이미지를 푸시하고, Argo CD가 그 이미지로 테스트 앱 배포 |
 | 6 | 운영 | 스케줄(노드 0↔6, RDS·시연 EC2 중지·시작) 수동 실행, CloudTrail 기록, 예산 알림 |
 | 7 | 중앙 연결(**12/22에 하지 않음**, 1/12 주 첫날 교육용 계정에서) | 고객사 파드 → 중앙 배포 API: manifest 받기, KMS 공개 키로 서명 확인, 신호 1건 202 |
@@ -61,7 +61,7 @@
 | 09:00 | `make precheck-preflight` | 자격 증명, 리전, vCPU·EIP·VPC 한도, a·b·c t3.large, Bedrock 프로필, CLI 버전(조회만) | |
 | 09:15 | `make precheck-bootstrap` | **사전 점검 추적·Access Analyzer 역할 먼저**, 그다음 state 버킷, `backend.precheck.hcl` | |
 | 09:30 | `make precheck-apply` | 1차(클러스터) → 2차(애드온) → 다시 plan(변경 0). 약 1시간. 시각은 `precheck-results/precheck/apply-times.md` | 1 |
-| 10:40 | `make precheck-verify` | 노드·애드온, IRSA·Bedrock, VPN·ALB·ERP, ECR 푸시·Argo CD, CloudTrail·예산, 스케줄 수동(30분 넘게) | 2~6 |
+| 10:40 | `make precheck-verify` | 노드·애드온, IRSA·Bedrock, VPN·ALB·ERP·네트워크 정책, ECR 푸시·Argo CD, CloudTrail·예산, 스케줄 수동(30분 넘게) | 2~6 |
 | 12:00 | `make precheck-permissions` | bootstrap이 만든 사전 점검 추적·역할로 실제 쓴 권한 뽑기(입력 값 없음, 추적을 지우기 전에) | |
 | 12:15 | `make precheck-destroy` → `make precheck-leftovers` | 로드 밸런서·볼륨 먼저, `terraform destroy`(30~40분). leftovers가 사전 점검 추적·역할도 지운다. 남은 유료 자원 찾기 | 8 |
 | 13:00 | 계정 주인에게 leftovers 결과 알리기 | VPN 연결·가상 프라이빗 게이트웨이·고객 게이트웨이가 남지 않았다(계정 주인 요청) | |
@@ -132,6 +132,7 @@
 | 허용 안 한 모델 거부 | 같은 로그. 거부되지 않으면 에이전트 정책에 넓은 허용이 섞였다 |
 | VPN 터널 | 시연 EC2 `/var/log/venfit-demo-onprem.log`(SSM 셸), `sudo ipsec statusall` |
 | ERP 어댑터 → 시연 ERP | VPN 터널, 시연 EC2 보안 그룹, `docker ps`(ERP 빌드에 10분쯤) |
+| 네트워크 정책 | `precheck-results/precheck/netpol.log`. 허용 파드도 못 닿으면 서버 파드(`kubectl -n precheck-netpol describe pod netpol-server`). 막혀야 할 파드가 닿으면 VPC CNI 애드온 설정 `enableNetworkPolicy`(eks.tf)와 `kubectl -n kube-system get ds aws-node`의 네트워크 정책 에이전트 컨테이너 |
 | ECR 푸시 | `kubectl -n cicd logs precheck-ecr-push -c login`(IRSA), `-c push`(저장소 이름, 태그 중복) |
 | Argo CD 테스트 앱 | `kubectl -n argocd describe application precheck-app`(main에 `precheck/manifests/argocd-app`이 있는지) |
 | 내부 ALB | `kubectl -n kube-system logs deploy/aws-load-balancer-controller`(서브넷 태그, IRSA) |
