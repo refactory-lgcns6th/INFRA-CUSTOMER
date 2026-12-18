@@ -4,6 +4,7 @@
 #   2. 노드 수·영역 분포·AMI·구매 방식, 애드온 상태
 #   3. IRSA: 비밀 값 가져오기(External Secrets), Bedrock Haiku 호출 1회, 허용 안 한 모델 거부
 #   4. 내부 ALB, VPN 터널, 시연 EC2 -> 내부 ALB(SSM Run Command), ERP 어댑터 자리 -> 시연 ERP
+#      VPN이 꺼져 있으면(enable_vpn = false, 12/22 계정) VPN을 지나는 세 항목은 SKIP하고 시연 EC2 안에서 ERP 2종만 본다
 #   5. Jenkins 컨트롤러, ECR 푸시(Jenkins 에이전트 서비스 계정), Argo CD로 테스트 앱 배포
 #   6. 스케줄 수동 실행(노드 0 -> 6, RDS·시연 EC2 중지 -> 시작), CloudTrail 기록, 예산
 #
@@ -115,8 +116,12 @@ fi
 
 # ---------- 4. 네트워크 ----------
 log "4. 네트워크"
-VPN_ID=$(tf_out vpn_connection_id)
-if ! dry_skip "VPN 터널"; then
+VPN_ID=$(tf_out vpn_connection_id 2>/dev/null)
+VPN_OFF=0
+[ -z "$VPN_ID" ] && VPN_OFF=1
+NO_VPN="VPN 꺼짐(enable_vpn = false). 1/12 교육용 계정에서 확인"
+if [ "$VPN_OFF" -eq 1 ]; then result "VPN 터널" SKIP "$NO_VPN"
+elif ! dry_skip "VPN 터널"; then
   up=$(aws ec2 describe-vpn-connections --vpn-connection-ids "$VPN_ID" --query "length(VpnConnections[0].VgwTelemetry[?Status=='UP'])" --output text)
   if [ "$up" = "2" ]; then result "VPN 터널" PASS "2개 UP"
   elif [ "$up" = "1" ]; then result "VPN 터널" FAIL "1개만 UP (strongSwan은 터널 1만 쓸 수 있다: 시연 EC2 /var/log/venfit-demo-onprem.log)"
@@ -125,8 +130,9 @@ fi
 
 DODAM=$(tf_out_key demo_onprem_endpoints dodam_erp)
 VDF=$(tf_out_key demo_onprem_endpoints vdf_erp)
-apply_tmpl "$M/erp-reach.yaml" "DODAM_ERP_URL=${DODAM}" "VDF_ERP_URL=${VDF}"
-if ! dry_skip "ERP 어댑터 -> 시연 ERP"; then
+if [ "$VPN_OFF" -eq 1 ]; then result "venfit-erp -> 시연 ERP 2종" SKIP "$NO_VPN"
+else apply_tmpl "$M/erp-reach.yaml" "DODAM_ERP_URL=${DODAM}" "VDF_ERP_URL=${VDF}"; fi
+if [ "$VPN_OFF" -eq 0 ] && ! dry_skip "ERP 어댑터 -> 시연 ERP"; then
   out=$(pod_logs venfit-erp precheck-erp-reach)
   if [ "$(grep -c REACH_OK <<< "$out")" = "2" ]; then result "venfit-erp -> 시연 ERP 2종" PASS "VPN 너머 응답"
   else result "venfit-erp -> 시연 ERP 2종" FAIL "$(tr '\n' ' ' <<< "$out")"; fi
@@ -165,13 +171,25 @@ fi
 
 DEMO_ID=$(tf_out demo_onprem_instance_id)
 if ! dry_skip "시연 EC2 -> 내부 ALB"; then
-  cid=$(aws ssm send-command --instance-ids "$DEMO_ID" --document-name AWS-RunShellScript \
-        --parameters "commands=[\"curl -s -o /dev/null -w %{http_code} --max-time 10 http://${ALB}/\"]" \
-        --query 'Command.CommandId' --output text)
-  sleep 15
-  code=$(aws ssm get-command-invocation --command-id "$cid" --instance-id "$DEMO_ID" --query 'StandardOutputContent' --output text 2>/dev/null)
-  if [ "$code" = "200" ]; then result "시연 EC2 -> VPN -> 내부 ALB" PASS "HTTP 200"
-  else result "시연 EC2 -> VPN -> 내부 ALB" FAIL "응답 ${code:-없음} (SSM 에이전트, VPN, ALB 보안 그룹)"; fi
+  if [ "$VPN_OFF" -eq 1 ]; then
+    result "시연 EC2 -> VPN -> 내부 ALB" SKIP "$NO_VPN"
+    # 대신 시연 EC2 안에서 ERP 2종이 응답하는지 본다(첫 부팅 빌드에 10분쯤)
+    cid=$(aws ssm send-command --instance-ids "$DEMO_ID" --document-name AWS-RunShellScript \
+          --parameters "commands=[\"for u in ${DODAM}/ ${VDF}/; do curl -s -o /dev/null -w '%{http_code} ' --max-time 10 \$u; done\"]" \
+          --query 'Command.CommandId' --output text)
+    sleep 15
+    codes=$(aws ssm get-command-invocation --command-id "$cid" --instance-id "$DEMO_ID" --query 'StandardOutputContent' --output text 2>/dev/null)
+    if [ "$(grep -oE '[1-5][0-9]{2}' <<< "$codes" | wc -l)" -eq 2 ]; then result "시연 EC2 안 ERP 2종" PASS "응답 ${codes}"
+    else result "시연 EC2 안 ERP 2종" FAIL "응답 ${codes:-없음}: 시연 EC2 docker ps, /var/log/venfit-demo-onprem.log"; fi
+  else
+    cid=$(aws ssm send-command --instance-ids "$DEMO_ID" --document-name AWS-RunShellScript \
+          --parameters "commands=[\"curl -s -o /dev/null -w %{http_code} --max-time 10 http://${ALB}/\"]" \
+          --query 'Command.CommandId' --output text)
+    sleep 15
+    code=$(aws ssm get-command-invocation --command-id "$cid" --instance-id "$DEMO_ID" --query 'StandardOutputContent' --output text 2>/dev/null)
+    if [ "$code" = "200" ]; then result "시연 EC2 -> VPN -> 내부 ALB" PASS "HTTP 200"
+    else result "시연 EC2 -> VPN -> 내부 ALB" FAIL "응답 ${code:-없음} (SSM 에이전트, VPN, ALB 보안 그룹)"; fi
+  fi
   ping=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=${DEMO_ID}" --query 'InstanceInformationList[0].PingStatus' --output text)
   if [ "$ping" = "Online" ]; then
     result "SSM 접속(포트 포워딩 전제)" PASS "시연 EC2 Online"
