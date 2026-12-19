@@ -66,7 +66,8 @@ show "Backup 보관소" "$(query aws backup list-backup-vaults --query "BackupVa
   "aws backup delete-backup-vault --backup-vault-name %s   # 복구 지점을 먼저 지운다"
 show "CloudTrail 추적" "$(query aws cloudtrail describe-trails --query "trailList[?starts_with(Name, '${P}')].Name" --output text)" \
   "aws cloudtrail delete-trail --name %s"
-show "Access Analyzer 역할" "$(query aws iam list-roles --path-prefix /service-role/ --query "Roles[?RoleName=='AccessAnalyzerMonitorServiceRole_${P}'].RoleName" --output text)" \
+# --path-prefix /service-role/ 은 Git Bash가 윈도우 경로로 바꿔 오류가 났다(12/19). 이름으로만 거른다
+show "Access Analyzer 역할" "$(query aws iam list-roles --query "Roles[?RoleName=='AccessAnalyzerMonitorServiceRole_${P}'].RoleName" --output text)" \
   "aws iam delete-role-policy --role-name %s --policy-name read-precheck-trail && aws iam delete-role --role-name %s"
 
 if [ "$DRY_RUN" -eq 1 ]; then

@@ -143,10 +143,12 @@ fi
 # 네트워크 정책(VPC CNI): 시험 네임스페이스에서 허용한 파드만 들어오고, 나가는 방향 거부가 먹는지
 apply_tmpl "$M/network-policy.yaml"
 if ! dry_skip "네트워크 정책"; then
-  np_ok=$(pod_logs precheck-netpol netpol-allowed)
-  np_in=$(pod_logs precheck-netpol netpol-blocked)
-  np_out=$(pod_logs precheck-netpol netpol-egress-denied)
-  printf 'allowed: %s\nblocked: %s\negress-denied: %s\n' "$np_ok" "$np_in" "$np_out" > "${RESULTS_DIR}/netpol.log"
+  np_ok_log=$(pod_logs precheck-netpol netpol-allowed)
+  np_in_log=$(pod_logs precheck-netpol netpol-blocked)
+  np_out_log=$(pod_logs precheck-netpol netpol-egress-denied)
+  printf 'allowed: %s\nblocked: %s\negress-denied: %s\n' "$np_ok_log" "$np_in_log" "$np_out_log" > "${RESULTS_DIR}/netpol.log"
+  # 판정은 마지막 줄만 본다(wget 시간 초과 문구가 앞에 찍힌다. 12/19 사전 점검에서 막혔는데 FAIL로 나옴)
+  np_ok=$(tail -n1 <<< "$np_ok_log"); np_in=$(tail -n1 <<< "$np_in_log"); np_out=$(tail -n1 <<< "$np_out_log")
   if [ "$np_ok" != "REACHED" ]; then
     result "네트워크 정책(들어오는 방향)" FAIL "허용한 파드도 못 닿음(${np_ok:-출력 없음}): kubectl -n precheck-netpol describe pod netpol-server"
     result "네트워크 정책(나가는 방향)" FAIL "기준 파드가 못 닿아 판단 못 함"

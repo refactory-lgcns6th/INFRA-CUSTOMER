@@ -1,6 +1,7 @@
 # Elasticsearch 3노드(영역마다 1) + Kibana. 본 배포(venfit-deploy observability/elastic)와 크기·분산이 같고,
 # 스냅샷 서비스 계정·nori 플러그인·Fluent Bit은 뺐다(사전 점검은 ECK 오퍼레이터, 영역 분산, 디스크, 메모리만 본다).
-# 버전: Elasticsearch·Kibana 9.6.1(https://artifacts-api.elastic.co/v1/versions, 2026-12-19), ECK 3.6.0이 관리
+# 버전: Elasticsearch·Kibana 9.6.0. 레지스트리(docker.elastic.co)에 이미지가 있는 최신(2026-12-19 확인), ECK 3.6.0이 관리.
+# artifacts-api 목록에는 9.6.1이 있지만 이미지는 아직 없어 12/19 사전 점검에서 ImagePullBackOff가 났다.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -15,7 +16,7 @@ metadata:
     # 노드의 영역 라벨을 파드 주석으로 내려 받는다(영역 인식 할당). 출처: ECK 문서 "Advanced Elasticsearch node scheduling"
     eck.k8s.elastic.co/downward-node-labels: "topology.kubernetes.io/zone"
 spec:
-  version: 9.6.1
+  version: 9.6.0
   nodeSets:
     - name: default
       count: 3
@@ -61,7 +62,7 @@ metadata:
   name: precheck-kb
   namespace: observability
 spec:
-  version: 9.6.1
+  version: 9.6.0
   count: 1
   elasticsearchRef:
     name: precheck-es
