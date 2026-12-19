@@ -52,8 +52,15 @@ phase() { # $1 단계 이름, 나머지: 추가 -var
   log "${name} 걸린 시간: $(( $(date +%s) - t0 ))초"
 }
 
-# 1차: 네트워크, VPN, 시연 온프레미스, 클러스터, RDS (애드온 없이)
-phase "1-cluster" -var install_k8s_addons=false
+# 1차: 네트워크, VPN, 시연 온프레미스, 클러스터, Aurora (애드온 없이)
+# 애드온이 이미 state에 있으면(2차가 실패해 다시 돌릴 때) 1차를 건너뛴다.
+# install_k8s_addons=false로 plan하면 설치된 애드온을 모두 지웠다가 2차에서 다시 깔기 때문이다(12/19 사전 점검).
+if [ "$DRY_RUN" -eq 0 ] && grep -q '^helm_release\.alb_controller' <<< "$(terraform state list 2>/dev/null)"; then
+  log "애드온이 이미 있다. 1-cluster를 건너뛰고 2-addons만 한다(2-addons plan에 클러스터 변경도 들어 있다)"
+  stamp "1-cluster 건너뜀(애드온 있음)" "-"
+else
+  phase "1-cluster" -var install_k8s_addons=false
+fi
 # 2차: ALB 컨트롤러, External Secrets, EBS CSI, Argo CD, Jenkins, PriorityClass
 phase "2-addons" -var install_k8s_addons=true
 

@@ -48,6 +48,11 @@ resource "helm_release" "external_secrets" {
   version          = "2.15.0" # 앱 매니페스트는 apiVersion external-secrets.io/v1 을 쓴다
 
   # 컨트롤러에는 AWS 권한을 주지 않는다. 비밀 값은 네임스페이스별 secret-reader 역할로 읽는다(irsa.tf)
+
+  # Service를 만드는 차트는 ALB 컨트롤러 웹훅(mservice.elbv2.k8s.aws)이 준비된 뒤에 설치한다.
+  # 먼저 시작하면 "no endpoints available for service aws-load-balancer-webhook-service"로 실패한다(12/19 사전 점검).
+  # helm_release는 기본으로 파드가 준비될 때까지 기다리므로(wait) depends_on으로 충분하다.
+  depends_on = [helm_release.alb_controller]
 }
 
 # ---------- ECK 오퍼레이터: Elasticsearch·Kibana를 만들고 관리한다 ----------
@@ -76,7 +81,7 @@ resource "helm_release" "eck_operator" {
     telemetry = { disabled = true }
   })]
 
-  depends_on = [kubernetes_priority_class_v1.this]
+  depends_on = [kubernetes_priority_class_v1.this, helm_release.alb_controller] # ALB 웹훅이 준비된 뒤(external_secrets 주석)
 }
 
 # ---------- EBS CSI: Jenkins 영구 볼륨용 ----------
@@ -177,7 +182,7 @@ resource "helm_release" "argocd" {
     value = "venfit-platform"
   }
 
-  depends_on = [kubernetes_priority_class_v1.this]
+  depends_on = [kubernetes_priority_class_v1.this, helm_release.alb_controller] # ALB 웹훅이 준비된 뒤
 }
 
 # ---------- Jenkins (CI) ----------
@@ -385,5 +390,5 @@ resource "helm_release" "jenkins" {
     value = module.irsa_jenkins_push.iam_role_arn
   }
 
-  depends_on = [kubernetes_priority_class_v1.this]
+  depends_on = [kubernetes_priority_class_v1.this, helm_release.alb_controller] # ALB 웹훅이 준비된 뒤
 }
