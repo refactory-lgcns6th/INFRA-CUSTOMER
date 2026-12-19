@@ -1,0 +1,77 @@
+# Valkey(Redis 대체, 작업 지시 v8) 시험: 서버 파드 1개 + 서비스, 확인 파드가 PING·쓰기·읽기·만료를 본다.
+# 실제 배포(비밀번호, maxmemory, 우선순위)는 venfit-deploy apps/valkey/. 여기서는 이미지와 클러스터 안 접속만 본다.
+# 이미지: valkey/valkey 8.1.13-alpine (Docker Hub, 2026-12-09), 다중 아키텍처 digest 고정
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: venfit-agent
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: precheck-valkey
+  namespace: venfit-agent
+  labels: {app: precheck-valkey}
+spec:
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 999 # 이미지의 valkey 사용자
+    runAsGroup: 1000
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: valkey
+      image: valkey/valkey:8.1.13-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
+      command: ["valkey-server"]
+      args: ["--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+      ports: [{containerPort: 6379}]
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      volumeMounts: [{name: data, mountPath: /data}]
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {cpu: 200m, memory: 96Mi}
+  volumes: [{name: data, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: precheck-valkey
+  namespace: venfit-agent
+spec:
+  selector: {app: precheck-valkey}
+  ports: [{port: 6379, targetPort: 6379}]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: precheck-valkey-check
+  namespace: venfit-agent
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 1000
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: check
+      image: valkey/valkey:8.1.13-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
+      command: ["/bin/sh", "-c"]
+      args:
+        - |
+          c="valkey-cli -h precheck-valkey"
+          for _ in $(seq 1 30); do [ "$($c PING 2>/dev/null)" = "PONG" ] && break; sleep 2; done
+          [ "$($c PING)" = "PONG" ] && echo "VALKEY_PING_OK" || echo "VALKEY_PING_FAIL"
+          $c SET precheck:key hello EX 2 >/dev/null
+          [ "$($c GET precheck:key)" = "hello" ] && echo "VALKEY_RW_OK" || echo "VALKEY_RW_FAIL"
+          sleep 3
+          [ -z "$($c GET precheck:key)" ] && echo "VALKEY_TTL_OK" || echo "VALKEY_TTL_FAIL"
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {cpu: 100m, memory: 64Mi}

@@ -23,7 +23,7 @@ README "처음 시작하는 순서"를 날짜와 확인 항목으로 다시 묶�
 
 ## 1. 12/22(화): 사전 점검 (개인 계정)
 
-[precheck.md](precheck.md) "당일 순서"를 그대로 따른다. 09:00 고객사(preflight → bootstrap → apply → verify) → 12:00 고객사 권한 목록 → 12:15 고객사 destroy·leftovers → 13:30 중앙(venfit-infra-central, 같은 계정, 고객사를 다 지운 뒤) 만들기·확인·권한 목록·지우기 → 15:30 state 버킷 정리. 연결 시험과 장애 전환은 이날 하지 않는다(1/12 주 교육용 계정).
+[precheck.md](precheck.md) "당일 순서"를 그대로 따른다. 09:00 고객사(preflight → bootstrap → apply → verify) → 12:10 고객사 권한 목록 → 12:25 고객사 destroy·leftovers → 13:30 중앙(venfit-infra-central, 같은 계정, 고객사를 다 지운 뒤) 만들기·확인·권한 목록·지우기 → 15:30 state 버킷 정리. 연결 시험과 장애 전환은 이날 하지 않는다(1/12 주 교육용 계정).
 
 - ☐ 끝나면 `precheck-results/precheck/*.md`의 결과와 걸린 시간을 팀에 공유한다(계정 ID는 지우고).
 - ☐ 권한 목록 초안을 `docs/required-permissions.md`에 옮기는 PR.
