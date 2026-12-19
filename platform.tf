@@ -91,11 +91,12 @@ resource "aws_secretsmanager_secret_version" "grafana_admin" {
 }
 
 # ---------- 로그 ----------
-# 앱 로그는 CloudWatch가 아니라 클러스터 안 Loki(저장은 S3 loki 버킷)에 둔다(아키텍처 v2.0).
+# 앱 로그는 CloudWatch가 아니라 클러스터 안 Elasticsearch(ECK, 30일)에 둔다(아키텍처 v2.6, Loki 대신).
+# 스냅샷은 S3 es-snapshots 버킷(30일). ES 자체(Elasticsearch·Kibana CR)는 venfit-deploy가 배포한다.
 # CloudWatch에는 AWS가 만드는 로그(VPC 흐름 로그, EKS 제어부, CloudTrail)만 쌓는다.
 
 # ---------- 예산 ----------
-# 신청서 v15(239.30 USD)가 1/12~1/22 전체 사용 기간 금액이라 한 달 예산을 240으로 둔다.
+# 신청서 v16(264.44 USD)이 1/12~1/22 전체 사용 기간 금액이라 한 달 예산을 270으로 둔다.
 resource "aws_budgets_budget" "monthly" {
   name         = "${local.name}-monthly"
   budget_type  = "COST"

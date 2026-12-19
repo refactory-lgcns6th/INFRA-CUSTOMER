@@ -3,9 +3,9 @@
 1/12 교육용 계정 본 배포 전에, 같은 코드를 **팀원 개인 계정**에서 만들어 확인하고 **같은 날 전부 지운다**.
 개인 계정은 관리자 권한이라, 여기서 실제로 쓴 권한을 뽑아 교육용 계정 권한 요청의 근거로 쓴다([required-permissions.md](required-permissions.md)).
 
-- 비용: 하루 약 7~10 USD(신청서 v15와 별도). 예산 경보는 10 USD.
+- 비용: 하루 약 7~10 USD(신청서와 별도. Aurora t4g.medium 3개와 ES 디스크로 v15 때보다 조금 늘어난다). 예산 경보는 10 USD.
 - GuardDuty는 켜지 않는다(`enable_guardduty = false`).
-- 3개 영역·노드 6대·RDS Multi-AZ는 본 배포와 같게 둔다.
+- 3개 영역·노드 6대·Aurora 3개(writer·reader·reader)·Elasticsearch 3노드는 본 배포와 같게 둔다. Aurora 인스턴스는 writer 다음에 reader를 만들어 apply가 v15 때보다 10~15분 길어질 수 있다.
 - 스케줄은 끄고(`enable_work_hours_schedule = false`) 당일 수동으로 시험한다.
 - **VPN은 켜고 시험한다**(`enable_vpn = true`). 12/22 계정은 Site-to-Site VPN을 그대로 만들 수 있다(계정 주인이 12/18 서울 리전 dry-run으로 확인). VPN 연결은 켜져 있는 시간만큼 과금되므로 destroy로 꼭 지우고, 고객사 leftovers 결과(VPN 연결·가상 프라이빗 게이트웨이·고객 게이트웨이 없음)를 계정 주인에게 알린다.
   - 당일 VPN 쪽 문제로 apply가 막히면 `enable_vpn = false`로 한다. `30_verify`가 VPN 터널, ERP 어댑터 → 시연 ERP, 시연 EC2 → 내부 ALB를 SKIP(이유 표시)하고 시연 EC2 안에서 ERP 2종 응답만 본다. 그때 VPN 경로는 1/12 교육용 계정 첫날 확인한다([runbook.md](runbook.md) 3).
@@ -15,11 +15,11 @@
   |---|---|---|---|
   | `secret_recovery_window_days` | 0 | 0 | 지운 비밀 값 이름을 바로 다시 쓴다 |
   | `force_destroy_data` | true | false(1/23 삭제 직전에 true) | S3 객체·ECR 이미지·Backup 복구 지점이 남아도 destroy |
-  | `db_deletion_protection` | false | true(1/23 삭제 직전에 false) | RDS를 지울 수 있게 |
+  | `db_deletion_protection` | false | true(1/23 삭제 직전에 false) | Aurora 클러스터를 지울 수 있게 |
   | `db_skip_final_snapshot` | true | false | 마지막 스냅샷이 남으면 요금과 이름 충돌 |
   | `enable_backup_vault_lock` | false | true(`backup_vault_lock_mode = "governance"`) | 잠금이 있으면 보관 기간(7일) 안에는 복구 지점을 못 지운다. compliance 모드는 1/23에 보관소를 못 지워 쓰지 않는다 |
   | `enable_guardduty` | false | true(계정 허용 시) | |
-  | `budget_limit_usd` | 10 | 240 | |
+  | `budget_limit_usd` | 10 | 270 | |
 
 계정 이식성: 계정 ID·역할 ARN·버킷 이름은 코드에 적지 않는다. 버킷 이름에는 계정 ID를 붙인다(`data.aws_caller_identity`). state 버킷도 계정마다 bootstrap이 만들고, 잠금은 S3 잠금 파일(`use_lockfile`)이라 DynamoDB 잠금 테이블이 없다. 계정마다 `backend.<환경>.hcl`을 따로 둔다(예시만 커밋).
 
@@ -32,9 +32,9 @@
 | 3 | IRSA | External Secrets가 비밀 값을 가져오고, 에이전트가 Haiku를 호출하고, 허용 안 한 모델은 거부됨 |
 | 4 | 네트워크 | VPN 터널 2개 UP, 시연 EC2 → 내부 ALB, ERP 어댑터 → 시연 ERP, SSM 포트 포워딩, 네트워크 정책 차단(들어오는·나가는 방향, 시험 네임스페이스 `precheck-netpol`). VPN을 못 켜면(`enable_vpn = false`) 앞의 셋은 SKIP, 대신 시연 EC2 안에서 ERP 2종 응답 |
 | 5 | 배포 경로 | Jenkins가 뜨고, 시험 작업이 IRSA로 ECR에 이미지를 푸시하고, BuildKit rootless가 특권·AWS 권한 없이 빌드하고(푸시는 하지 않음), Argo CD가 그 이미지로 테스트 앱 배포 |
-| 6 | 운영 | 스케줄(노드 0↔6, RDS·시연 EC2 중지·시작) 수동 실행, CloudTrail 기록, 예산 알림 |
+| 6 | 운영 | 스케줄(노드 0↔6, Aurora 클러스터·시연 EC2 중지·시작) 수동 실행, CloudTrail 기록, 예산 알림 |
 | 7 | 중앙 연결(**12/22에 하지 않음**, 1/12 주 첫날 교육용 계정에서) | 고객사 파드 → 중앙 배포 API: manifest 받기, KMS 공개 키로 서명 확인, 신호 1건 202 |
-| 8 | 정리 | `terraform destroy` 후 콘솔에 NAT·EIP·EBS·로드 밸런서·VPN·RDS 스냅샷·로그 그룹이 남지 않음 |
+| 8 | 정리 | `terraform destroy` 후 콘솔에 NAT·EIP·EBS·로드 밸런서·VPN·Aurora 클러스터·스냅샷·로그 그룹이 남지 않음 |
 
 ## 권한 목록 뽑기
 
@@ -139,5 +139,8 @@
 | 내부 ALB | `kubectl -n kube-system logs deploy/aws-load-balancer-controller`(서브넷 태그, IRSA) |
 | 시연 EC2 → 내부 ALB | VPN 경로 전파, ALB 보안 그룹이 `onprem_cidr`을 받는지 |
 | CloudTrail | 15분쯤 늦게 보인다. 다시 돌린다 |
-| 스케줄 수동 실행 | ASG 활동 기록, RDS 이벤트(Multi-AZ 시작은 오래 걸린다) |
+| 스케줄 수동 실행 | ASG 활동 기록, RDS 이벤트(Aurora 클러스터 시작은 인스턴스 3개가 다 켜질 때까지 10분 남짓) |
+| Aurora writer·reader 접속 | `kubectl -n venfit-app logs precheck-db-reach`, DB 보안 그룹(노드 보안 그룹에서 5432), `aws rds describe-db-clusters` 상태 |
+| Elasticsearch 3노드 | `kubectl -n observability describe elasticsearch precheck-es`, 파드 Pending이면 노드 메모리(2Gi × 3)·gp3 볼륨 영역, `kubectl -n elastic-system logs sts/eck-operator` |
+| Kibana | `kubectl -n observability describe kibana precheck-kb`, ES가 green인지 먼저 본다 |
 | 남은 자원 | `99_leftovers.sh`가 사전 점검 추적·역할을 지운 뒤 남은 것을 찾는다. 출력한 명령은 사람이 확인하고 실행. state 버킷은 마지막에 |

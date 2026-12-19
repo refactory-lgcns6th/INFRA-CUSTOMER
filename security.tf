@@ -1,7 +1,7 @@
 # 보안 · 복구 (계정 전체), 클라우드 아키텍처 v2.0
 #   - CloudTrail: 계정의 모든 API 호출 기록. S3에 1년 보관(앱 역할 삭제 거부)하고, 탐지 알림용으로 CloudWatch Logs(30일)에도 보낸다
 #   - GuardDuty: 위협 탐지 (계정에서 허용될 때)
-#   - AWS Backup: RDS 스냅샷. 보관소 잠금으로 보관 기간 안에는 백업을 지울 수 없게 한다
+#   - AWS Backup: Aurora 클러스터 스냅샷. 보관소 잠금으로 보관 기간 안에는 백업을 지울 수 없게 한다
 #   - VPC 흐름 로그는 network.tf(VPC 모듈), EKS 감사 로그는 eks.tf
 # 교육용 계정에서 IAM 역할·탐지기를 만들 수 없으면 항목별 enable_* 변수로 끈다.
 
@@ -192,7 +192,7 @@ resource "aws_guardduty_detector" "this" {
   finding_publishing_frequency = "FIFTEEN_MINUTES"
 }
 
-# ---------- AWS Backup: RDS ----------
+# ---------- AWS Backup: Aurora ----------
 resource "aws_backup_vault" "this" {
   count = var.enable_backup ? 1 : 0
   tags  = { Component = "security" }
@@ -216,7 +216,7 @@ resource "aws_backup_vault_lock_configuration" "this" {
   changeable_for_days = var.backup_vault_lock_mode == "compliance" ? var.backup_vault_lock_changeable_days : null
 }
 
-# RDS가 켜져 있는 평일 근무시간(12:00 KST)에 하루 한 번 찍는다
+# Aurora가 켜져 있는 평일 근무시간(12:00 KST)에 하루 한 번 찍는다
 resource "aws_backup_plan" "this" {
   count = var.enable_backup ? 1 : 0
   tags  = { Component = "security" }
@@ -265,5 +265,5 @@ resource "aws_backup_selection" "rds" {
   name         = "${local.name}-rds"
   plan_id      = aws_backup_plan.this[0].id
   iam_role_arn = aws_iam_role.backup[0].arn
-  resources    = [aws_db_instance.this.arn]
+  resources    = [aws_rds_cluster.this.arn]
 }

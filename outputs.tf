@@ -7,11 +7,22 @@ output "kubeconfig_command" {
 }
 
 output "db_endpoint" {
-  value = aws_db_instance.this.address
+  description = "Aurora writer 주소(쓰기·트랜잭션). 승격되면 새 writer를 가리킨다"
+  value       = aws_rds_cluster.this.endpoint
+}
+
+output "db_reader_endpoint" {
+  description = "Aurora reader 주소(읽기 전용 조회). reader가 없으면 writer로 간다"
+  value       = aws_rds_cluster.this.reader_endpoint
+}
+
+output "db_endpoints_secret_arn" {
+  description = "writer·reader 주소 비밀 값(JSON host_writer, host_reader, port, dbname)"
+  value       = aws_secretsmanager_secret.db_endpoints.arn
 }
 
 output "db_master_secret_arn" {
-  value = aws_db_instance.this.master_user_secret[0].secret_arn
+  value = aws_rds_cluster.this.master_user_secret[0].secret_arn
 }
 
 output "ecr_urls" {
@@ -26,7 +37,7 @@ output "irsa_role_arns" {
     backend      = module.irsa_backend.iam_role_arn
     mirror       = module.irsa_mirror.iam_role_arn
     jenkins_push = module.irsa_jenkins_push.iam_role_arn
-    loki         = module.irsa_loki.iam_role_arn
+    es_snapshot  = module.irsa_es_snapshot.iam_role_arn
     grafana      = module.irsa_grafana.iam_role_arn
   }
 }
@@ -100,10 +111,10 @@ output "bedrock_app_profile_arns" {
 }
 
 output "ha_status" {
-  description = "3개 영역 이중화 상태: NAT 개수(3), RDS Multi-AZ, 노드 구매 방식·수(근무시간 6), 노드 서브넷(영역마다 1개)"
+  description = "3개 영역 이중화 상태: NAT 개수(3), Aurora 인스턴스 영역, 노드 구매 방식·수(근무시간 6), 노드 서브넷(영역마다 1개)"
   value = {
     nat_gateway_count  = length(module.vpc.natgw_ids)
-    rds_multi_az       = aws_db_instance.this.multi_az
+    db_instance_azs    = concat([aws_rds_cluster_instance.writer.availability_zone], aws_rds_cluster_instance.reader[*].availability_zone)
     node_capacity_type = var.node_capacity_type
     node_desired       = var.node_desired
     node_subnet_ids    = module.vpc.private_subnets
@@ -120,8 +131,9 @@ output "node_asg_name" {
   value       = local.node_asg_name
 }
 
-output "db_instance_identifier" {
-  value = aws_db_instance.this.identifier
+output "db_cluster_identifier" {
+  description = "Aurora 클러스터 이름(스케줄 수동 시험, 장애 전환 시험)"
+  value       = aws_rds_cluster.this.cluster_identifier
 }
 
 output "cloudtrail_arn" {

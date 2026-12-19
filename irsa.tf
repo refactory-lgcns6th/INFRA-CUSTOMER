@@ -9,7 +9,7 @@ locals {
       module.irsa_backend.iam_role_arn,
       module.irsa_mirror.iam_role_arn,
       module.irsa_jenkins_push.iam_role_arn,
-      module.irsa_loki.iam_role_arn,
+      module.irsa_es_snapshot.iam_role_arn,
       module.irsa_grafana.iam_role_arn,
     ],
     [for m in module.irsa_secret_reader : m.iam_role_arn],
@@ -21,7 +21,7 @@ locals {
     erp           = "venfit-erp"    # ERP 어댑터 (ERP와 통신하는 유일한 서비스)
     agent         = "venfit-agent"  # 에이전트, Redis
     crawl         = "venfit-crawl"  # 웹 탐색
-    observability = "observability" # Fluent Bit, Loki, Grafana, Phoenix, Falco, Trivy Operator
+    observability = "observability" # Fluent Bit, Elasticsearch·Kibana(ECK), Grafana, Phoenix, Falco, Trivy Operator
   }
 }
 
@@ -60,7 +60,7 @@ module "irsa_ebs_csi" {
 # auth.jwt.serviceAccountRef 로 그 네임스페이스의 서비스 계정 secret-reader 역할을 쓴다(README).
 locals {
   secret_reader_arns = {
-    app           = [aws_secretsmanager_secret.central.arn, aws_db_instance.this.master_user_secret[0].secret_arn]
+    app           = [aws_secretsmanager_secret.central.arn, aws_rds_cluster.this.master_user_secret[0].secret_arn, aws_secretsmanager_secret.db_endpoints.arn]
     erp           = [aws_secretsmanager_secret.erp.arn]
     crawl         = [aws_secretsmanager_secret.web_search.arn]
     observability = [aws_secretsmanager_secret.slack.arn, aws_secretsmanager_secret.grafana_admin.arn]
@@ -348,36 +348,38 @@ module "irsa_jenkins_push" {
   }
 }
 
-# ---------- 관측: Loki(로그를 S3에 저장) ----------
-data "aws_iam_policy_document" "loki" {
+# ---------- 관측: Elasticsearch 스냅샷(S3 es-snapshots 버킷) ----------
+# ES 파드(ECK)의 서비스 계정 observability:elasticsearch 가 쓴다. 권한 목록은 ES repository-s3 문서의 권장 정책.
+# 출처: https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/s3-repository
+data "aws_iam_policy_document" "es_snapshot" {
   statement {
-    sid       = "LokiObjects"
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = ["${aws_s3_bucket.this["loki"].arn}/*"]
+    sid       = "SnapshotBucket"
+    actions   = ["s3:ListBucket", "s3:GetBucketLocation", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions"]
+    resources = [aws_s3_bucket.this["es-snapshots"].arn]
   }
   statement {
-    sid       = "ListLoki"
-    actions   = ["s3:ListBucket"]
-    resources = [aws_s3_bucket.this["loki"].arn]
+    sid       = "SnapshotObjects"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
+    resources = ["${aws_s3_bucket.this["es-snapshots"].arn}/*"]
   }
 }
 
-resource "aws_iam_policy" "loki" {
-  name   = "${local.name}-loki"
-  policy = data.aws_iam_policy_document.loki.json
+resource "aws_iam_policy" "es_snapshot" {
+  name   = "${local.name}-es-snapshot"
+  policy = data.aws_iam_policy_document.es_snapshot.json
 }
 
-module "irsa_loki" {
+module "irsa_es_snapshot" {
   source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
   version = "~> 5.48"
 
-  role_name        = "${local.name}-loki"
-  role_policy_arns = { loki = aws_iam_policy.loki.arn }
+  role_name        = "${local.name}-es-snapshot"
+  role_policy_arns = { es_snapshot = aws_iam_policy.es_snapshot.arn }
 
   oidc_providers = {
     main = {
       provider_arn               = module.eks.oidc_provider_arn
-      namespace_service_accounts = ["${local.namespaces.observability}:loki"]
+      namespace_service_accounts = ["${local.namespaces.observability}:elasticsearch"]
     }
   }
 }

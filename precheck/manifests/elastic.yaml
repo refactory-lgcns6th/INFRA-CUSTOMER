@@ -1,0 +1,75 @@
+# Elasticsearch 3노드(영역마다 1) + Kibana. 본 배포(venfit-deploy observability/elastic)와 크기·분산이 같고,
+# 스냅샷 서비스 계정·nori 플러그인·Fluent Bit은 뺐다(사전 점검은 ECK 오퍼레이터, 영역 분산, 디스크, 메모리만 본다).
+# 버전: Elasticsearch·Kibana 9.6.1(https://artifacts-api.elastic.co/v1/versions, 2026-12-19), ECK 3.6.0이 관리
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+---
+apiVersion: elasticsearch.k8s.elastic.co/v1
+kind: Elasticsearch
+metadata:
+  name: precheck-es
+  namespace: observability
+  annotations:
+    # 노드의 영역 라벨을 파드 주석으로 내려 받는다(영역 인식 할당). 출처: ECK 문서 "Advanced Elasticsearch node scheduling"
+    eck.k8s.elastic.co/downward-node-labels: "topology.kubernetes.io/zone"
+spec:
+  version: 9.6.1
+  nodeSets:
+    - name: default
+      count: 3
+      config:
+        node.store.allow_mmap: false # 노드의 vm.max_map_count를 바꾸지 않는다
+        node.attr.zone: ${ZONE}
+        cluster.routing.allocation.awareness.attributes: k8s_node_name,zone
+      podTemplate:
+        spec:
+          priorityClassName: venfit-platform
+          containers:
+            - name: elasticsearch
+              env:
+                - name: ZONE
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.annotations['topology.kubernetes.io/zone']
+                - name: ES_JAVA_OPTS
+                  value: "-Xms1g -Xmx1g"
+              resources:
+                requests: {cpu: 250m, memory: 2Gi}
+                limits: {memory: 2Gi}
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: topology.kubernetes.io/zone
+              whenUnsatisfiable: DoNotSchedule
+              labelSelector:
+                matchLabels:
+                  elasticsearch.k8s.elastic.co/cluster-name: precheck-es
+      volumeClaimTemplates:
+        - metadata:
+            name: elasticsearch-data
+          spec:
+            accessModes: [ReadWriteOnce]
+            storageClassName: gp3
+            resources:
+              requests:
+                storage: 20Gi
+---
+apiVersion: kibana.k8s.elastic.co/v1
+kind: Kibana
+metadata:
+  name: precheck-kb
+  namespace: observability
+spec:
+  version: 9.6.1
+  count: 1
+  elasticsearchRef:
+    name: precheck-es
+  podTemplate:
+    spec:
+      priorityClassName: venfit-platform
+      containers:
+        - name: kibana
+          resources:
+            requests: {cpu: 100m, memory: 1Gi}
+            limits: {memory: 1Gi}

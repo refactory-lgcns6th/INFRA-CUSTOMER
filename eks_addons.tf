@@ -50,6 +50,35 @@ resource "helm_release" "external_secrets" {
   # 컨트롤러에는 AWS 권한을 주지 않는다. 비밀 값은 네임스페이스별 secret-reader 역할로 읽는다(irsa.tf)
 }
 
+# ---------- ECK 오퍼레이터: Elasticsearch·Kibana를 만들고 관리한다 ----------
+# Elasticsearch(3노드, 영역마다 1)와 Kibana CR은 venfit-deploy(observability 네임스페이스)에 있다.
+# 오퍼레이터는 AWS 권한이 없다. 스냅샷 S3 권한은 ES 파드의 서비스 계정(irsa_es_snapshot)이 갖는다.
+# 차트: elastic/eck-operator 3.6.0 (helm search repo elastic/eck-operator, 2026-12-19)
+# 값: https://github.com/elastic/cloud-on-k8s/blob/v3.6.0/deploy/eck-operator/values.yaml
+resource "helm_release" "eck_operator" {
+  count            = var.install_k8s_addons ? 1 : 0
+  name             = "eck-operator"
+  namespace        = "elastic-system"
+  create_namespace = true
+  repository       = "https://helm.elastic.co"
+  chart            = "eck-operator"
+  version          = "3.6.0"
+
+  values = [yamlencode({
+    priorityClassName = "venfit-platform"
+    resources = {
+      requests = { cpu = "100m", memory = "150Mi" }
+      limits   = { memory = "512Mi" }
+    }
+    # 관리할 네임스페이스를 observability 하나로 줄인다(다른 네임스페이스의 Elastic CR은 무시)
+    managedNamespaces = [local.namespaces.observability]
+    # Kibana에 보여 줄 사용 통계를 모으지 않는다
+    telemetry = { disabled = true }
+  })]
+
+  depends_on = [kubernetes_priority_class_v1.this]
+}
+
 # ---------- EBS CSI: Jenkins 영구 볼륨용 ----------
 # 애드온 버전은 클러스터 버전의 기본값을 쓴다(지정하지 않음)
 resource "aws_eks_addon" "ebs_csi" {

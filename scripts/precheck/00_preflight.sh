@@ -23,6 +23,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   - aws sts get-caller-identity (루트 키 거부)
   - aws ec2 describe-availability-zones (a·b·c)
   - aws ec2 describe-instance-type-offerings (t3.large, t3a.large)
+  - aws rds describe-orderable-db-instance-options (Aurora db.t4g.medium 16.16, 영역 a·b·c)
   - aws service-quotas list-service-quotas (온디맨드 16, Spot 12, EIP 4, VPC 2)
   - aws ec2 describe-addresses / describe-vpcs
   - aws iam simulate-principal-policy (15개 동작)
@@ -106,6 +107,18 @@ for t in $NODE_TYPES; do
   done
 done
 
+# 3b. Aurora: db.t4g.medium + 버전(variables.tf db_engine_version)을 영역마다 고를 수 있는지
+DB_CLASS="${DB_CLASS:-db.t4g.medium}"
+DB_VERSION="${DB_VERSION:-16.16}"
+db_azs=$(aws rds describe-orderable-db-instance-options --engine aurora-postgresql --engine-version "$DB_VERSION" \
+          --db-instance-class "$DB_CLASS" --query 'OrderableDBInstanceOptions[].AvailabilityZones[].Name' --output text 2>/dev/null)
+for z in $AZS; do
+  case " $db_azs " in
+    *"${AWS_REGION}${z}"*) ok "Aurora ${DB_CLASS} ${DB_VERSION}: ${AWS_REGION}${z}에서 가능" ;;
+    *) bad "Aurora ${DB_CLASS} ${DB_VERSION}: ${AWS_REGION}${z}에서 고를 수 없다(조회 결과 ${db_azs:-없음}). db_engine_version을 확인한다." ;;
+  esac
+done
+
 # 4. 한도
 od=$(quota ec2 "contains(QuotaName, 'Running On-Demand Standard')")
 if [ -z "$od" ]; then check "온디맨드 vCPU 한도를 읽지 못했다. Service Quotas 콘솔에서 'Running On-Demand Standard instances'를 본다."
@@ -135,7 +148,7 @@ case "$arn" in
   *) src="$arn" ;;
 esac
 actions="iam:CreateRole iam:PassRole iam:CreateOpenIDConnectProvider scheduler:CreateSchedule \
-eks:CreateCluster ec2:CreateVpc ec2:CreateVpnConnection rds:CreateDBInstance \
+eks:CreateCluster ec2:CreateVpc ec2:CreateVpnConnection rds:CreateDBCluster rds:CreateDBInstance \
 cloudtrail:CreateTrail guardduty:CreateDetector backup:CreateBackupVault \
 bedrock:CreateInferenceProfile ecr:CreateRepository secretsmanager:CreateSecret s3:CreateBucket"
 # shellcheck disable=SC2086

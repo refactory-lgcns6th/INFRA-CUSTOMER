@@ -171,7 +171,7 @@ variable "node_max" {
 }
 
 variable "enable_work_hours_schedule" {
-  description = "평일 근무시간에만 노드·RDS·시연 EC2를 켠다(Asia/Seoul)"
+  description = "평일 근무시간에만 노드·Aurora·시연 EC2를 켠다(Asia/Seoul)"
   type        = bool
   default     = true
 }
@@ -213,29 +213,30 @@ variable "enable_bedrock_app_profiles" {
 }
 
 # ---------- DB ----------
-variable "rds_multi_az" {
-  description = "RDS Multi-AZ(다른 영역에 대기 DB, 장애 때 자동 전환). false면 단일 AZ(사전 점검·비용 절감용)"
-  type        = bool
-  default     = true
+variable "db_reader_count" {
+  description = "Aurora reader 수. 2면 writer(a)·reader(b)·reader(c) 3개 영역. 0이면 writer 하나(비용 절감용)"
+  type        = number
+  default     = 2
+  validation {
+    condition     = var.db_reader_count >= 0 && var.db_reader_count <= 2
+    error_message = "db_reader_count는 0~2(영역 a·b·c에 하나씩)."
+  }
 }
 
 variable "db_instance_class" {
-  type    = string
-  default = "db.t4g.small"
-}
-
-variable "db_allocated_storage" {
-  type    = number
-  default = 20
+  description = "Aurora 인스턴스 크기. db.t4g.medium은 Aurora PostgreSQL에서 가장 작은 크기"
+  type        = string
+  default     = "db.t4g.medium"
 }
 
 variable "db_engine_version" {
-  type    = string
-  default = "16"
+  description = "Aurora PostgreSQL 버전(부 버전까지). 2026-12-19 서울에서 db.t4g.medium으로 고를 수 있는 16의 최신"
+  type        = string
+  default     = "16.16"
 }
 
 variable "db_deletion_protection" {
-  description = "RDS 삭제 보호. 지우기 전(사전 점검, 1/23)에 false로 apply 한다"
+  description = "Aurora 클러스터 삭제 보호. 지우기 전(사전 점검, 1/23)에 false로 apply 한다"
   type        = bool
   default     = true
 }
@@ -266,9 +267,9 @@ variable "force_destroy_data" {
 
 # ---------- 비용 ----------
 variable "budget_limit_usd" {
-  description = "월 예산(USD). 실제 80%, 예측 100%에서 메일 알림. 근거: 사용 신청서 v15 239.30 USD(1/12~1/22). 사전 점검 계정은 10"
+  description = "월 예산(USD). 실제 80%, 예측 100%에서 메일 알림. 근거: 사용 신청서 v16 264.44 USD(1/12~1/22). 사전 점검 계정은 10"
   type        = number
-  default     = 240
+  default     = 270
 }
 
 variable "budget_emails" {
@@ -282,8 +283,8 @@ variable "audit_retention_days" {
   default     = 365
 }
 
-variable "loki_s3_retention_days" {
-  description = "Loki 로그 버킷에서 객체를 지우는 기간(일). Loki 보관 설정보다 길게 둔다"
+variable "es_snapshot_retention_days" {
+  description = "Elasticsearch 스냅샷 버킷에서 객체를 지우는 기간(일). 스냅샷 정책(SLM) 보관 기간과 같게 둔다"
   type        = number
   default     = 30
 }

@@ -14,7 +14,7 @@
 | IAM | 역할·정책 만들기, `iam:PassRole` | IRSA, 스케줄러, CloudTrail, Backup, 흐름 로그, 노드 역할 | 높음: 막히면 `enable_*` 끄기(README) |
 | EC2·VPC | VPC, 서브넷, NAT, EIP, VPN, 보안 그룹, 인스턴스 | `network.tf`, `vpn.tf`, `demo_onprem.tf` | |
 | EKS | 클러스터, 노드 그룹, 애드온, 액세스 항목 | `eks.tf`, `eks_addons.tf` | |
-| RDS | 인스턴스, 서브넷 그룹 | `rds.tf` | |
+| RDS(Aurora) | 클러스터, 인스턴스 3개, 서브넷 그룹, 클러스터 시작·중지(스케줄) | `aurora.tf`, `schedule.tf` | |
 | S3·ECR·SQS·Secrets Manager | 버킷·저장소·큐·비밀 값 | `s3.tf`, `platform.tf`, `messaging.tf` | |
 | Bedrock | 애플리케이션 추론 프로필 만들기(`bedrock:CreateInferenceProfile`, `bedrock:TagResource`), 모델 사용 신청 | `bedrock.tf` | 확인 필요 |
 | EventBridge Scheduler·Auto Scaling | 예약 작업 | `schedule.tf` | |
