@@ -43,7 +43,7 @@
 - **추적과 Access Analyzer 역할은 `10_bootstrap.sh`가 맨 먼저 만든다**(bootstrap `create_precheck_trail = true`, 사전 점검만). 추적 `venfit-customer-a-precheck-trail`(모든 리전·글로벌 서비스 관리 이벤트, S3 `venfit-customer-a-precheck-trail-<계정 ID>`), 역할 `service-role/AccessAnalyzerMonitorServiceRole_venfit-customer-a`. 그래서 state 버킷·본체 apply 전 작업까지 기록된다.
 - 역할 권한은 IAM 사용 설명서 예시와 같다: 신뢰 주체 `access-analyzer.amazonaws.com`, `cloudtrail:GetTrail`, `iam:GenerateServiceLastAccessedDetails`, `iam:GetServiceLastAccessedDetails`, 추적 버킷 `s3:GetObject`·`s3:ListBucket`.
 - `80_permissions.sh`는 값을 따로 받지 않는다. 추적·역할은 bootstrap 출력, 시작 시각은 `apply-times.md` 첫 줄(추적을 만든 시각), 주체는 지금 자격 증명.
-- **destroy 뒤 `99_leftovers.sh`가 지운다**(bootstrap을 `create_precheck_trail = false`로 다시 apply, 추적 버킷은 로그와 함께 지움). 그래서 권한 목록은 반드시 그 전(12:00)에 뽑는다.
+- **destroy 뒤 `99_leftovers.sh`가 지운다**(bootstrap을 `create_precheck_trail = false`로 다시 apply, 추적 버킷은 로그와 함께 지움). 그래서 권한 목록은 반드시 그 전(12:10)에 뽑는다.
 - 본체 트레일(`venfit-customer-a-trail`)은 본체 apply 뒤에 생겨 그 전 작업이 빠지므로 사전 점검에서는 쓰지 않는다. 교육용 계정(`ENV=edu`)은 본체 트레일과 `ACCESS_ANALYZER_ROLE`(직접 준비한 역할)을 쓴다.
 - 두 레포는 **같은 IAM 사용자**로 돌린다. 고객사를 다 지운 뒤에 중앙을 시작하므로 시간이 겹치지 않고, 초안에는 이 레포의 동작만 남는다. 고객사 leftovers가 끝나기 전에 중앙을 시작하지 않는다.
 - 비용: 고객사가 떠 있는 동안 같은 계정에 추적이 두 개(고객사 본체, 고객사 사전 점검)라 두 번째는 관리 이벤트가 유료다(10만 건당 요금, 당일 요금 페이지 확인). 하루 사용량이라 1~2 USD 안쪽으로 본다.
@@ -60,11 +60,11 @@
 | 전날까지 | 아래 "미리 할 일" | 한도·모델 사용 신청, CLI 설치, 프로필 등록 | |
 | 09:00 | `make precheck-preflight` | 자격 증명, 리전, vCPU·EIP·VPC 한도, a·b·c t3.large, Bedrock 프로필, CLI 버전(조회만) | |
 | 09:15 | `make precheck-bootstrap` | **사전 점검 추적·Access Analyzer 역할 먼저**, 그다음 state 버킷, `backend.precheck.hcl` | |
-| 09:30 | `make precheck-apply` | 1차(클러스터) → 2차(애드온) → 다시 plan(변경 0). 약 1시간. 시각은 `precheck-results/precheck/apply-times.md`, plan은 `plan-1-cluster.json`·`plan-2-addons.json`(InfraFit 입력, 커밋·공유 금지) | 1 |
-| 10:40 | `make precheck-verify` | 노드·애드온, IRSA·Bedrock, VPN·ALB·ERP·네트워크 정책, ECR 푸시·Argo CD, CloudTrail·예산, 스케줄 수동(30분 넘게) | 2~6 |
-| 12:00 | `make precheck-permissions` | bootstrap이 만든 사전 점검 추적·역할로 실제 쓴 권한 뽑기(입력 값 없음, 추적을 지우기 전에) | |
-| 12:15 | `make precheck-destroy` → `make precheck-leftovers` | 로드 밸런서·볼륨 먼저, `terraform destroy`(30~40분). leftovers가 사전 점검 추적·역할도 지운다. 남은 유료 자원 찾기 | 8 |
-| 13:00 | 계정 주인에게 leftovers 결과 알리기 | VPN 연결·가상 프라이빗 게이트웨이·고객 게이트웨이가 남지 않았다(계정 주인 요청) | |
+| 09:30 | `make precheck-apply` | 1차(클러스터) → 2차(애드온) → 다시 plan(변경 0). 약 1시간 15분(Aurora 3개를 차례로 만든다). 시각은 `precheck-results/precheck/apply-times.md`, plan은 `plan-1-cluster.json`·`plan-2-addons.json`(InfraFit 입력, 커밋·공유 금지) | 1 |
+| 10:50 | `make precheck-verify` | 노드·애드온, IRSA·Bedrock, VPN·ALB·ERP·네트워크 정책, Aurora writer·reader·영역, ES 3노드·Kibana, Valkey, ECR 푸시·Argo CD, CloudTrail·예산, 스케줄 수동(30분 넘게) | 2~6 |
+| 12:10 | `make precheck-permissions` | bootstrap이 만든 사전 점검 추적·역할로 실제 쓴 권한 뽑기(입력 값 없음, 추적을 지우기 전에) | |
+| 12:25 | `make precheck-destroy` → `make precheck-leftovers` | ES·로드 밸런서·볼륨 먼저, `terraform destroy`(40~50분). leftovers가 사전 점검 추적·역할도 지운다. 남은 유료 자원 찾기 | 8 |
+| 13:15 | 계정 주인에게 leftovers 결과 알리기 | VPN 연결·가상 프라이빗 게이트웨이·고객 게이트웨이가 남지 않았다(계정 주인 요청) | |
 | 13:30 | (venfit-infra-central) `make precheck-preflight` → `bootstrap` → `apply` → `verify` → `permissions` → `destroy` → `leftovers` | 고객사를 **다 지운 뒤** 같은 계정에 중앙을 만들고 확인하고 지운다. 중앙 `docs/precheck.md` | |
 | 15:30 | 두 레포 state 버킷 | leftovers가 알려 준 명령으로 사람이 지운다 | |
 
@@ -143,4 +143,5 @@
 | Aurora writer·reader 접속 | `kubectl -n venfit-app logs precheck-db-reach`, DB 보안 그룹(노드 보안 그룹에서 5432), `aws rds describe-db-clusters` 상태 |
 | Elasticsearch 3노드 | `kubectl -n observability describe elasticsearch precheck-es`, 파드 Pending이면 노드 메모리(2Gi × 3)·gp3 볼륨 영역, `kubectl -n elastic-system logs sts/eck-operator` |
 | Kibana | `kubectl -n observability describe kibana precheck-kb`, ES가 green인지 먼저 본다 |
+| Valkey | `kubectl -n venfit-agent logs precheck-valkey-check`, `describe pod precheck-valkey`(Docker Hub 이미지 받기, NAT) |
 | 남은 자원 | `99_leftovers.sh`가 사전 점검 추적·역할을 지운 뒤 남은 것을 찾는다. 출력한 명령은 사람이 확인하고 실행. state 버킷은 마지막에 |

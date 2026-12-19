@@ -267,7 +267,7 @@ variable "force_destroy_data" {
 
 # ---------- 비용 ----------
 variable "budget_limit_usd" {
-  description = "월 예산(USD). 실제 80%, 예측 100%에서 메일 알림. 근거: 사용 신청서 v16 264.44 USD(1/12~1/22). 사전 점검 계정은 10"
+  description = "월 예산(USD). 실제 80%, 예측 100%에서 메일 알림. 근거: 사용 신청서 v17 264.44 USD(1/12~1/22). 사전 점검 계정은 10"
   type        = number
   default     = 270
 }
