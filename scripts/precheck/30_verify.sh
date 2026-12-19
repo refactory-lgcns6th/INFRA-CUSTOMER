@@ -122,11 +122,27 @@ VPN_ID=$(tf_out vpn_connection_id 2>/dev/null)
 VPN_OFF=0
 [ -z "$VPN_ID" ] && VPN_OFF=1
 NO_VPN="VPN 꺼짐(enable_vpn = false). 1/12 교육용 계정에서 확인"
+
+# VPN 너머 시험이 실패하면 시연 EC2에서 원인을 모은다(지우고 나면 볼 수 없다. 12/19에는 원인을 못 남김)
+demo_diag() {
+  [ "$DRY_RUN" -eq 0 ] || return 0
+  local id cid out="${RESULTS_DIR}/demo-onprem-diag.log"
+  id=$(tf_out demo_onprem_instance_id 2>/dev/null); [ -n "$id" ] || return 0
+  [ -s "$out" ] && return 0
+  cid=$(aws ssm send-command --instance-ids "$id" --document-name AWS-RunShellScript \
+        --parameters 'commands=["ipsec statusall 2>&1 | tail -40","ip xfrm policy","ip xfrm state | grep -E \"^src|proto\"","ip route show table 220","sysctl net.ipv4.ip_forward","docker ps --format \"{{.Names}} {{.Status}} {{.Ports}}\"","ss -ltn","tail -40 /var/log/venfit-demo-onprem.log"]' \
+        --query 'Command.CommandId' --output text 2>/dev/null) || return 0
+  sleep 15
+  aws ssm get-command-invocation --command-id "$cid" --instance-id "$id" \
+    --query '[StandardOutputContent, StandardErrorContent]' --output text > "$out" 2>&1 || true
+  log "시연 EC2 진단: ${out}"
+}
 if [ "$VPN_OFF" -eq 1 ]; then result "VPN 터널" SKIP "$NO_VPN"
 elif ! dry_skip "VPN 터널"; then
   up=$(aws ec2 describe-vpn-connections --vpn-connection-ids "$VPN_ID" --query "length(VpnConnections[0].VgwTelemetry[?Status=='UP'])" --output text)
+  # 시연 strongSwan은 터널 1만 켜고 터널 2는 대기(auto=add)라 1개 UP이 정상이다(12/19 사전 점검에서 FAIL로 잘못 나옴)
   if [ "$up" = "2" ]; then result "VPN 터널" PASS "2개 UP"
-  elif [ "$up" = "1" ]; then result "VPN 터널" FAIL "1개만 UP (strongSwan은 터널 1만 쓸 수 있다: 시연 EC2 /var/log/venfit-demo-onprem.log)"
+  elif [ "$up" = "1" ]; then result "VPN 터널" PASS "1개 UP(시연 strongSwan은 터널 1만 쓰고 터널 2는 대기)"
   else result "VPN 터널" FAIL "UP ${up:-0}개: 시연 EC2가 켜져 있는지, /var/log/venfit-demo-onprem.log"; fi
 fi
 
@@ -137,16 +153,18 @@ else apply_tmpl "$M/erp-reach.yaml" "DODAM_ERP_URL=${DODAM}" "VDF_ERP_URL=${VDF}
 if [ "$VPN_OFF" -eq 0 ] && ! dry_skip "ERP 어댑터 -> 시연 ERP"; then
   out=$(pod_logs venfit-erp precheck-erp-reach)
   if [ "$(grep -c REACH_OK <<< "$out")" = "2" ]; then result "venfit-erp -> 시연 ERP 2종" PASS "VPN 너머 응답"
-  else result "venfit-erp -> 시연 ERP 2종" FAIL "$(tr '\n' ' ' <<< "$out")"; fi
+  else result "venfit-erp -> 시연 ERP 2종" FAIL "$(tr '\n' ' ' <<< "$out") (진단: ${RESULTS_DIR}/demo-onprem-diag.log)"; demo_diag; fi
 fi
 
 # 네트워크 정책(VPC CNI): 시험 네임스페이스에서 허용한 파드만 들어오고, 나가는 방향 거부가 먹는지
 apply_tmpl "$M/network-policy.yaml"
 if ! dry_skip "네트워크 정책"; then
-  np_ok=$(pod_logs precheck-netpol netpol-allowed)
-  np_in=$(pod_logs precheck-netpol netpol-blocked)
-  np_out=$(pod_logs precheck-netpol netpol-egress-denied)
-  printf 'allowed: %s\nblocked: %s\negress-denied: %s\n' "$np_ok" "$np_in" "$np_out" > "${RESULTS_DIR}/netpol.log"
+  np_ok_log=$(pod_logs precheck-netpol netpol-allowed)
+  np_in_log=$(pod_logs precheck-netpol netpol-blocked)
+  np_out_log=$(pod_logs precheck-netpol netpol-egress-denied)
+  printf 'allowed: %s\nblocked: %s\negress-denied: %s\n' "$np_ok_log" "$np_in_log" "$np_out_log" > "${RESULTS_DIR}/netpol.log"
+  # 판정은 마지막 줄만 본다(wget 시간 초과 문구가 앞에 찍힌다. 12/19 사전 점검에서 막혔는데 FAIL로 나옴)
+  np_ok=$(tail -n1 <<< "$np_ok_log"); np_in=$(tail -n1 <<< "$np_in_log"); np_out=$(tail -n1 <<< "$np_out_log")
   if [ "$np_ok" != "REACHED" ]; then
     result "네트워크 정책(들어오는 방향)" FAIL "허용한 파드도 못 닿음(${np_ok:-출력 없음}): kubectl -n precheck-netpol describe pod netpol-server"
     result "네트워크 정책(나가는 방향)" FAIL "기준 파드가 못 닿아 판단 못 함"
@@ -263,7 +281,7 @@ if ! dry_skip "시연 EC2 -> 내부 ALB"; then
     sleep 15
     code=$(aws ssm get-command-invocation --command-id "$cid" --instance-id "$DEMO_ID" --query 'StandardOutputContent' --output text 2>/dev/null)
     if [ "$code" = "200" ]; then result "시연 EC2 -> VPN -> 내부 ALB" PASS "HTTP 200"
-    else result "시연 EC2 -> VPN -> 내부 ALB" FAIL "응답 ${code:-없음} (SSM 에이전트, VPN, ALB 보안 그룹)"; fi
+    else result "시연 EC2 -> VPN -> 내부 ALB" FAIL "응답 ${code:-없음} (진단: ${RESULTS_DIR}/demo-onprem-diag.log)"; demo_diag; fi
   fi
   ping=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=${DEMO_ID}" --query 'InstanceInformationList[0].PingStatus' --output text)
   if [ "$ping" = "Online" ]; then

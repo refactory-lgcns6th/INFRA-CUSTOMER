@@ -141,7 +141,8 @@
 | CloudTrail | 15분쯤 늦게 보인다. 다시 돌린다 |
 | 스케줄 수동 실행 | ASG 활동 기록, RDS 이벤트(Aurora 클러스터 시작은 인스턴스 3개가 다 켜질 때까지 10분 남짓) |
 | Aurora writer·reader 접속 | `kubectl -n venfit-app logs precheck-db-reach`, DB 보안 그룹(노드 보안 그룹에서 5432), `aws rds describe-db-clusters` 상태 |
-| Elasticsearch 3노드 | `kubectl -n observability describe elasticsearch precheck-es`, 파드 Pending이면 노드 메모리(2Gi × 3)·gp3 볼륨 영역, `kubectl -n elastic-system logs sts/eck-operator` |
+| Elasticsearch 3노드 | `kubectl -n observability describe elasticsearch precheck-es`, 파드 Pending이면 노드 메모리(2Gi × 3)·gp3 볼륨 영역, `kubectl -n elastic-system logs sts/eck-operator`. `ImagePullBackOff`(not found)면 그 버전 이미지가 레지스트리에 없다(12/19의 9.6.1). preflight 7번이 미리 본다 |
+| VPN 너머 시험(ERP, 시연 EC2 → ALB) | verify가 시연 EC2에서 모은 `precheck-results/<환경>/demo-onprem-diag.log`를 본다: `ipsec statusall`(터널 1 ESTABLISHED·INSTALLED), `ip xfrm policy`(10.40 ↔ 10.30), `docker ps`(ERP 컨테이너), 부팅 로그. VPN 터널은 1개 UP이 정상(터널 2 대기) |
 | Kibana | `kubectl -n observability describe kibana precheck-kb`, ES가 green인지 먼저 본다 |
 | apply 2-addons `mservice.elbv2.k8s.aws` 웹훅 오류 | ALB 컨트롤러가 준비되기 전에 다른 차트가 Service를 만들었다(PR #103에서 순서를 걸었다). `make precheck-apply`를 다시 돌리면 애드온이 있을 때 1-cluster를 건너뛰고 2-addons만 한다 |
 | Valkey | `kubectl -n venfit-agent logs precheck-valkey-check`, `describe pod precheck-valkey`(Docker Hub 이미지 받기, NAT) |

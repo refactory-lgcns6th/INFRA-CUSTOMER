@@ -30,7 +30,7 @@ log "0) Backup 보관소 잠금 확인·풀기"
 VAULT="${NAME_PREFIX}-vault"
 if [ "$DRY_RUN" -eq 1 ]; then
   run aws backup describe-backup-vault --backup-vault-name "$VAULT" --query '[Locked, LockDate]' --output text
-  run terraform destroy -input=false -var-file="$VAR_FILE" -var install_k8s_addons=true -target='aws_backup_vault_lock_configuration.this[0]'
+  run terraform destroy -input=false -auto-approve -var-file="$VAR_FILE" -var install_k8s_addons=true -target='aws_backup_vault_lock_configuration.this[0]'
 else
   lock=$(aws backup describe-backup-vault --backup-vault-name "$VAULT" --query '[Locked, LockDate]' --output text 2>/dev/null || true)
   locked=$(cut -f1 <<< "$lock")
@@ -56,7 +56,7 @@ PYEOF
     fi
     log "보관소 ${VAULT}에 잠금이 있다(잠금 날짜 ${lock_date:-없음}, governance). 잠금 설정만 먼저 지운다"
     confirm "Backup 보관소 잠금을 푼다. 이후 복구 지점을 지울 수 있게 된다."
-    terraform destroy -input=false -var-file="$VAR_FILE" -var install_k8s_addons=true -target='aws_backup_vault_lock_configuration.this[0]'
+    terraform destroy -input=false -auto-approve -var-file="$VAR_FILE" -var install_k8s_addons=true -target='aws_backup_vault_lock_configuration.this[0]'
     after=$(aws backup describe-backup-vault --backup-vault-name "$VAULT" --query Locked --output text 2>/dev/null)
     [ "$after" != "True" ] || { echo "잠금이 아직 있다. 권한(backup:DeleteBackupVaultLockConfiguration)을 확인한다." >&2; exit 1; }
     log "잠금을 풀었다"
@@ -75,6 +75,9 @@ run kubectl delete namespace precheck-app precheck-netpol venfit-app venfit-agen
 run kubectl -n cicd delete pod precheck-ecr-push precheck-build --ignore-not-found
 
 log "2) 볼륨(PVC) 지우기: Jenkins 등"
+# 파드가 볼륨을 쓰고 있으면 PVC가 Terminating에 머문다(12/19 사전 점검). Jenkins를 먼저 0대로 줄인다
+run kubectl -n cicd scale statefulset --all --replicas=0
+run kubectl -n cicd wait --for=delete pod --all --timeout=300s
 run kubectl delete pvc --all-namespaces --all --wait=true --timeout=300s
 
 log "3) ALB 컨트롤러가 만든 로드 밸런서가 사라질 때까지 기다리기"
@@ -91,8 +94,9 @@ else
 fi
 
 log "4) terraform destroy"
+# 모든 destroy는 위 confirm에서 이미 물었다. -auto-approve가 없으면 -input=false 때문에 "error asking for approval: EOF"로 멈춘다(12/19)
 t0=$(date +%s)
-run terraform destroy -input=false -var-file="$VAR_FILE" -var install_k8s_addons=true
+run terraform destroy -input=false -auto-approve -var-file="$VAR_FILE" -var install_k8s_addons=true
 log "destroy 걸린 시간: $(( $(date +%s) - t0 ))초"
 if [ "$DRY_RUN" -eq 0 ]; then echo "| destroy 끝 | $(date '+%Y-%m-%d %H:%M:%S') | $(( $(date +%s) - t0 )) |" >> "${RESULTS_DIR}/apply-times.md"; fi
 log "5) 삭제 대기 비밀 값 바로 지우기(사전 점검만)"

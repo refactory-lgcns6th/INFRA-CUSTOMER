@@ -271,6 +271,8 @@ locals {
           name  = "buildkit"
           image = local.jenkins_ci_images.buildkit
           args  = ["--oci-worker-no-process-sandbox"]
+          # buildctl이 $HOME/.docker를 만들려다 읽기 전용 루트에서 실패한다(12/19 사전 점검). 빈 설정 폴더(docker-config)를 쓰게 한다
+          env = [{ name = "DOCKER_CONFIG", value = "/docker-config" }]
           # rootlesskit이 setuid 도구(newuidmap·newgidmap)로 사용자 이름공간을 만들므로
           # allowPrivilegeEscalation: false와 capabilities drop ALL을 두지 않는다(공식 예시와 같음). 사용자는 1000.
           securityContext = {
@@ -283,6 +285,7 @@ locals {
             { name = "run-user", mountPath = "/run/user/1000" },         # XDG_RUNTIME_DIR
             { name = "local-tmp", mountPath = "/home/user/.local/tmp" }, # TMPDIR
             { name = "tmp", mountPath = "/tmp" },
+            { name = "docker-config", mountPath = "/docker-config" },
           ]
           resources = {
             requests = { cpu = "500m", memory = "1Gi" }

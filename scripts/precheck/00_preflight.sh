@@ -28,6 +28,8 @@ if [ "$DRY_RUN" -eq 1 ]; then
   - aws ec2 describe-addresses / describe-vpcs
   - aws iam simulate-principal-policy (15개 동작)
   - aws bedrock list-inference-profiles (global.anthropic.claude-haiku-5-5)
+  - aws bedrock-runtime converse (Haiku 5.5, 출력 1토큰)
+  - docker.elastic.co 이미지 확인 (precheck/manifests/elastic.yaml 버전)
 EOF
   exit 0
 fi
@@ -177,7 +179,24 @@ prof=$(aws bedrock list-inference-profiles --type-equals SYSTEM_DEFINED \
         --output text 2>/dev/null)
 if [ "$prof" = "global.anthropic.claude-haiku-5-5" ]; then ok "Bedrock 프로필 global.anthropic.claude-haiku-5-5 있음"
 else check "Bedrock 프로필 global.anthropic.claude-haiku-5-5를 찾지 못했다(${prof:-조회 실패}). 콘솔에서 모델 사용 신청을 확인한다."; fi
-check "Bedrock 모델 사용 승인(Model access)은 조회로 알 수 없다. 콘솔에서 본다."
+# 실제로 한 번 불러 본다(출력 1토큰, 1원 미만). 12/19 사전 점검에서 "not available for this account"가 verify에서야 드러났다
+if [ "$prof" = "global.anthropic.claude-haiku-5-5" ]; then
+  if out=$(aws bedrock-runtime converse --model-id global.anthropic.claude-haiku-5-5 \
+            --messages '[{"role":"user","content":[{"text":"ping"}]}]' --inference-config '{"maxTokens":1}' \
+            --query stopReason --output text 2>&1); then ok "Bedrock Haiku 5.5 호출됨(${out})"
+  else check "Bedrock Haiku 5.5 호출 실패: $(tail -n1 <<< "$out" | cut -c1-160). 콘솔 Bedrock에서 모델 사용 신청을 한다."; fi
+fi
+
+# 7. Elasticsearch·Kibana 이미지가 레지스트리에 있는지 (artifacts 목록에만 있고 이미지가 없던 9.6.1 사례, 12/19)
+es_ver=$(grep -m1 -E '^  version: ' "$(dirname "$0")/../../precheck/manifests/elastic.yaml" | awk '{print $2}')
+for repo in elasticsearch/elasticsearch kibana/kibana; do
+  tok=$(curl -s "https://docker-auth.elastic.co/auth?service=token-service&scope=repository:${repo}:pull" | sed -E 's/.*"token":"([^"]+)".*/\1/')
+  code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${tok}" \
+          -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+          "https://docker.elastic.co/v2/${repo}/manifests/${es_ver}")
+  if [ "$code" = "200" ]; then ok "이미지 docker.elastic.co/${repo}:${es_ver} 있음"
+  else bad "이미지 docker.elastic.co/${repo}:${es_ver} 없음(HTTP ${code}). precheck/manifests/elastic.yaml과 venfit-deploy의 버전을 레지스트리에 있는 값으로 바꾼다."; fi
+done
 
 echo
 if [ "$fails" -eq 0 ]; then echo "== 실패 없음. '직접 확인' 항목만 사람이 본다."
