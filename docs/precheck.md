@@ -143,5 +143,6 @@
 | Aurora writer·reader 접속 | `kubectl -n venfit-app logs precheck-db-reach`, DB 보안 그룹(노드 보안 그룹에서 5432), `aws rds describe-db-clusters` 상태 |
 | Elasticsearch 3노드 | `kubectl -n observability describe elasticsearch precheck-es`, 파드 Pending이면 노드 메모리(2Gi × 3)·gp3 볼륨 영역, `kubectl -n elastic-system logs sts/eck-operator` |
 | Kibana | `kubectl -n observability describe kibana precheck-kb`, ES가 green인지 먼저 본다 |
+| apply 2-addons `mservice.elbv2.k8s.aws` 웹훅 오류 | ALB 컨트롤러가 준비되기 전에 다른 차트가 Service를 만들었다(PR #103에서 순서를 걸었다). `make precheck-apply`를 다시 돌리면 애드온이 있을 때 1-cluster를 건너뛰고 2-addons만 한다 |
 | Valkey | `kubectl -n venfit-agent logs precheck-valkey-check`, `describe pod precheck-valkey`(Docker Hub 이미지 받기, NAT) |
 | 남은 자원 | `99_leftovers.sh`가 사전 점검 추적·역할을 지운 뒤 남은 것을 찾는다. 출력한 명령은 사람이 확인하고 실행. state 버킷은 마지막에 |
