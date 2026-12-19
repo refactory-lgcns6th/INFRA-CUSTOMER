@@ -7,9 +7,10 @@
 #      VPN이 꺼져 있으면(enable_vpn = false, 12/22 계정) VPN을 지나는 세 항목은 SKIP하고 시연 EC2 안에서 ERP 2종만 본다
 #      네트워크 정책(VPC CNI)이 들어오는 방향·나가는 방향을 실제로 막는지(시험 네임스페이스 precheck-netpol)
 #   5. Jenkins 컨트롤러, ECR 푸시(Jenkins 에이전트 서비스 계정), BuildKit rootless 빌드(AWS 권한 없음), Argo CD로 테스트 앱 배포
-#   6. 스케줄 수동 실행(노드 0 -> 6, RDS·시연 EC2 중지 -> 시작), CloudTrail 기록, 예산
+#   4b. Aurora writer·reader 주소 접속(3개 영역), Elasticsearch 3노드 green·영역 분산, Kibana
+#   6. 스케줄 수동 실행(노드 0 -> 6, Aurora 클러스터·시연 EC2 중지 -> 시작), CloudTrail 기록, 예산
 #
-# 시험 매니페스트: precheck/manifests (공개 이미지만). 6번은 노드·RDS를 내렸다 올리므로 30분 넘게 걸린다.
+# 시험 매니페스트: precheck/manifests (공개 이미지만). 6번은 노드·Aurora를 내렸다 올리므로 30분 넘게 걸린다.
 # 6번만 건너뛰려면 SKIP_SCHEDULE=1.
 #
 # 사용: AWS_PROFILE=<프로필> scripts/precheck/30_verify.sh [--env precheck|edu] [--dry-run] [--yes]
@@ -157,6 +158,42 @@ if ! dry_skip "네트워크 정책"; then
   fi
 fi
 
+# ---------- 4b. DB·검색 ----------
+log "4b. Aurora·Elasticsearch"
+DB_WRITER=$(tf_out db_endpoint)
+DB_READER=$(tf_out db_reader_endpoint)
+apply_tmpl "${M}/db-reach.yaml" "DB_WRITER=${DB_WRITER}" "DB_READER=${DB_READER}"
+out=$(pod_logs venfit-app precheck-db-reach)
+if ! dry_skip "Aurora writer·reader 접속"; then
+  if [ "$(grep -c DB_OK <<< "$out")" = "2" ]; then result "Aurora writer·reader 접속" PASS "두 주소 모두 accepting connections"
+  else result "Aurora writer·reader 접속" FAIL "$(tr '\n' ' ' <<< "$out") (DB 보안 그룹, 클러스터 상태)"; fi
+  azs=$(aws rds describe-db-instances --filters "Name=db-cluster-id,Values=${NAME_PREFIX}-db" \
+        --query 'DBInstances[].[AvailabilityZone]' --output text | sort | uniq | tr '\n' ' ')
+  writer=$(aws rds describe-db-clusters --db-cluster-identifier "${NAME_PREFIX}-db" \
+        --query 'DBClusters[0].DBClusterMembers[?IsClusterWriter].DBInstanceIdentifier' --output text)
+  if [ "$(wc -w <<< "$azs")" = "3" ]; then result "Aurora 3개 영역" PASS "${azs}(writer ${writer})"
+  else result "Aurora 3개 영역" FAIL "영역 ${azs:-없음}: aws rds describe-db-clusters"; fi
+fi
+
+apply_tmpl "${M}/elastic.yaml"
+if ! dry_skip "Elasticsearch 3노드"; then
+  for _ in $(seq 1 40); do
+    h=$(kubectl -n observability get elasticsearch precheck-es -o jsonpath='{.status.health}' 2>/dev/null)
+    [ "$h" = "green" ] && break; sleep 15
+  done
+  es_zones=$(kubectl -n observability get pods -l elasticsearch.k8s.elastic.co/cluster-name=precheck-es \
+             -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' \
+             | xargs -r -I{} kubectl get node {} -o jsonpath='{.metadata.labels.topology\.kubernetes\.io/zone}{" "}' | tr ' ' '\n' | sort -u | tr '\n' ' ')
+  if [ "$h" = "green" ] && [ "$(wc -w <<< "$es_zones")" = "3" ]; then result "Elasticsearch 3노드" PASS "green, 영역 ${es_zones}"
+  else result "Elasticsearch 3노드" FAIL "상태 ${h:-없음}, 영역 ${es_zones:-없음}: kubectl -n observability describe elasticsearch precheck-es (메모리, gp3 볼륨)"; fi
+  for _ in $(seq 1 20); do
+    kh=$(kubectl -n observability get kibana precheck-kb -o jsonpath='{.status.health}' 2>/dev/null)
+    [ "$kh" = "green" ] && break; sleep 15
+  done
+  if [ "$kh" = "green" ]; then result "Kibana" PASS "green"
+  else result "Kibana" FAIL "상태 ${kh:-없음}: kubectl -n observability describe kibana precheck-kb"; fi
+fi
+
 # ---------- 5. 배포 경로 ----------
 log "5. 배포 경로"
 REG="${ACCOUNT_ID}.dkr.ecr.${REGION}.amazonaws.com"
@@ -238,31 +275,35 @@ if ! dry_skip "CloudTrail"; then
 fi
 
 ASG=$(tf_out node_asg_name)
-DB=$(tf_out db_instance_identifier)
+DB=$(tf_out db_cluster_identifier)
 if [ "${SKIP_SCHEDULE:-0}" = "1" ]; then
   result "스케줄 수동 실행" SKIP "SKIP_SCHEDULE=1"
 else
-  log "스케줄과 같은 동작을 손으로: 노드 0 -> 6, RDS·시연 EC2 중지 -> 시작 (30분 넘게 걸린다)"
-  confirm "노드를 0대로 내리고 RDS·시연 EC2를 멈췄다가 다시 켠다."
+  log "스케줄과 같은 동작을 손으로: 노드 0 -> 6, Aurora 클러스터·시연 EC2 중지 -> 시작 (30분 넘게 걸린다)"
+  confirm "노드를 0대로 내리고 Aurora 클러스터·시연 EC2를 멈췄다가 다시 켠다."
   run aws autoscaling set-desired-capacity --auto-scaling-group-name "$ASG" --desired-capacity 0
-  run aws rds stop-db-instance --db-instance-identifier "$DB"
+  run aws rds stop-db-cluster --db-cluster-identifier "$DB"
   run aws ec2 stop-instances --instance-ids "$DEMO_ID"
   if ! dry_skip "스케줄 수동 실행"; then
     for _ in $(seq 1 90); do
-      [ "$(aws rds describe-db-instances --db-instance-identifier "$DB" --query 'DBInstances[0].DBInstanceStatus' --output text)" = "stopped" ] && break
+      [ "$(aws rds describe-db-clusters --db-cluster-identifier "$DB" --query 'DBClusters[0].Status' --output text)" = "stopped" ] && break
       sleep 30
     done
     aws ec2 wait instance-stopped --instance-ids "$DEMO_ID"
-    aws rds start-db-instance --db-instance-identifier "$DB" >/dev/null
+    aws rds start-db-cluster --db-cluster-identifier "$DB" >/dev/null
     aws ec2 start-instances --instance-ids "$DEMO_ID" >/dev/null
     aws autoscaling set-desired-capacity --auto-scaling-group-name "$ASG" --desired-capacity 6
-    aws rds wait db-instance-available --db-instance-identifier "$DB"
+    for _ in $(seq 1 60); do
+      [ "$(aws rds describe-db-clusters --db-cluster-identifier "$DB" --query 'DBClusters[0].Status' --output text)" = "available" ] && break
+      sleep 30
+    done
+    aws rds wait db-instance-available --filters "Name=db-cluster-id,Values=${DB}"
     aws ec2 wait instance-running --instance-ids "$DEMO_ID"
     for _ in $(seq 1 40); do
       r=$(kubectl get nodes --no-headers 2>/dev/null | grep -c ' Ready')
       [ "$r" = "6" ] && break; sleep 30
     done
-    if [ "$r" = "6" ]; then result "스케줄 수동 실행" PASS "노드 0->6, RDS·시연 EC2 중지->시작"
+    if [ "$r" = "6" ]; then result "스케줄 수동 실행" PASS "노드 0->6, Aurora·시연 EC2 중지->시작"
     else result "스케줄 수동 실행" FAIL "Ready 노드 ${r}대"; fi
   fi
 fi

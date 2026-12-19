@@ -1,15 +1,15 @@
 # documents : 견적서 원본(차수별 전부), 메일 원문, 에이전트 탐색 원문
 # mirror    : 중앙에서 받은 Parquet 묶음을 적재 전 잠시 두는 곳
 # audit     : 앱 감사 로그 (백엔드는 쓰기만, 1년 보관, 앱 역할의 삭제는 버킷 정책으로 거부)
-# loki      : 앱 로그 저장 (Loki)
+# es-snapshots : Elasticsearch 스냅샷(운영 로그·검색 사본, 30일). 원본은 Aurora라 지워져도 다시 만들 수 있다
 # sbom      : 이미지별 SBOM (Jenkins 5단계)
 locals {
   buckets = {
-    documents = "${local.name}-documents-${local.account_id}"
-    mirror    = "${local.name}-mirror-${local.account_id}"
-    audit     = "${local.name}-audit-${local.account_id}"
-    loki      = "${local.name}-loki-${local.account_id}"
-    sbom      = "${local.name}-sbom-${local.account_id}"
+    documents    = "${local.name}-documents-${local.account_id}"
+    mirror       = "${local.name}-mirror-${local.account_id}"
+    audit        = "${local.name}-audit-${local.account_id}"
+    es-snapshots = "${local.name}-es-snapshots-${local.account_id}"
+    sbom         = "${local.name}-sbom-${local.account_id}"
   }
 }
 
@@ -76,15 +76,15 @@ resource "aws_s3_bucket_lifecycle_configuration" "mirror" {
   }
 }
 
-# Loki도 자체 보관 기간(compactor)을 두지만, 설정이 빠져도 쌓이지 않게 버킷에서 한 번 더 지운다
-resource "aws_s3_bucket_lifecycle_configuration" "loki" {
-  bucket = aws_s3_bucket.this["loki"].id
+# 스냅샷 정책(SLM)도 30일 뒤 지우지만, 설정이 빠져도 쌓이지 않게 버킷에서 한 번 더 지운다
+resource "aws_s3_bucket_lifecycle_configuration" "es_snapshots" {
+  bucket = aws_s3_bucket.this["es-snapshots"].id
   rule {
-    id     = "expire-logs"
+    id     = "expire-snapshots"
     status = "Enabled"
     filter {}
     expiration {
-      days = var.loki_s3_retention_days
+      days = var.es_snapshot_retention_days
     }
   }
 }

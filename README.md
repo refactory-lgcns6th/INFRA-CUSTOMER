@@ -1,7 +1,7 @@
 # venfit-infra-customer
 
 **사내 설치형 벤핏** 인프라(Terraform). 벤핏은 SaaS가 아니라 고객사 AWS 계정에 설치하는 제품이다.
-프로젝트에서는 교육용 AWS 계정을 **고객사 A**로 보고 설치한다(서울 리전, 가용 영역 a·b·c). 기준 문서는 **클라우드 아키텍처 v2.4, 사용 신청서 v15(239.30 USD), 작업 지시 v6(2026-12-17)**이다. AWS는 **1/12~1/22에만** 쓰고 1/23에 전부 지운다.
+프로젝트에서는 교육용 AWS 계정을 **고객사 A**로 보고 설치한다(서울 리전, 가용 영역 a·b·c). 기준 문서는 **클라우드 아키텍처 v2.6, 사용 신청서 v16(264.44 USD), 작업 지시 v7(2026-12-19 결정: Aurora 3개·Elasticsearch)**이다. AWS는 **1/12~1/22에만** 쓰고 1/23에 전부 지운다.
 
 - 거래 내용은 고객사 밖으로 나가지 않는다. 중앙에는 관리자가 승인한 신호(사업자번호, 품목)만 올라간다.
 - 벤핏 중앙 서버 인프라는 [venfit-infra-central](https://github.com/refactory-lgcns6th/venfit-infra-central)에 있고, 두 레포는 서로 참조하지 않는다. 연결은 항상 고객사가 먼저 중앙 배포 API(HTTPS)를 부르는 것뿐이다.
@@ -12,26 +12,26 @@
 | 파일 | 자원 | 비고 |
 |---|---|---|
 | `network.tf` | VPC: 가용 영역 a·b·c마다 퍼블릭(NAT, 영역마다 1개), 프라이빗(EKS 노드·내부 ALB), DB 서브넷, 모두 9개. S3 게이트웨이 엔드포인트, 가상 프라이빗 게이트웨이, VPC 흐름 로그 | 유료 인터페이스 엔드포인트 없음 |
-| `security.tf` | CloudTrail(S3 + CloudWatch Logs), GuardDuty, AWS Backup(RDS, 보관소 잠금) | 항목별 `enable_*`(기본 true) |
+| `security.tf` | CloudTrail(S3 + CloudWatch Logs), GuardDuty, AWS Backup(Aurora 클러스터, 보관소 잠금) | 항목별 `enable_*`(기본 true) |
 | `alerts.tf` | GuardDuty 탐지(심각도 7 이상)·Backup 실패 → EventBridge API 대상 → Slack 수신 웹훅 | `aws_alert_slack_webhook_url`(tfvars에만, 비우면 안 만듦) |
 | `vpn.tf` | 고객 게이트웨이, Site-to-Site VPN(정적 경로), 터널 정보 비밀 값 | `enable_vpn`(기본 true) |
 | `demo_onprem.tf` | 시연용 온프레미스: VPC, EIP, EC2 t3.large(strongSwan + ERP 2종 + Keycloak + 메일 서버), 시연용 비밀 값. 팀원은 SSM 포트 포워딩으로 접속 | `enable_demo_onprem`(기본 true) |
-| `eks.tf` | EKS 1.35(VPC CNI 네트워크 정책 켬) + 관리형 노드 그룹(AL2023, t3.large 6대, 영역마다 2대. 1/12~1/15 Spot, 1/16~1/22 온디맨드) | 3개 영역 이중화(`nat_per_az`, `rds_multi_az`, 기본 true) |
+| `eks.tf` | EKS 1.35(VPC CNI 네트워크 정책 켬) + 관리형 노드 그룹(AL2023, t3.large 6대, 영역마다 2대. 1/12~1/15 Spot, 1/16~1/22 온디맨드) | 3개 영역 이중화(`nat_per_az` 기본 true, Aurora `db_reader_count` 기본 2) |
 | `eks_addons.tf` | ALB 컨트롤러, External Secrets, EBS CSI + gp3 StorageClass, Argo CD(`argocd`), Jenkins(`cicd`) | `install_k8s_addons = true`일 때 |
-| `schedule.tf` | 평일 근무시간 스케줄: 노드 ASG 예약 조정, RDS·시연 EC2 시작·중지 | `enable_work_hours_schedule`(기본 true) |
-| `irsa.tf` | 파드별 IAM 역할: 에이전트(Bedrock Haiku 5.5만), 백엔드(SQS·S3·감사 로그), 동기화(S3), Loki(S3), Grafana(CloudWatch 지표), 네임스페이스별 비밀 값 읽기, EBS CSI, Jenkins 푸시(ECR·SBOM) | 아래 "네임스페이스와 서비스 계정" |
-| `rds.tf` | PostgreSQL 16(pgvector), db.t4g.small, Multi-AZ(대기 DB 자동 전환) | 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
-| `s3.tf` | `documents`(첨부 파일·메일 원문), `mirror`(중앙 묶음 임시), `audit`(앱 감사 로그), `loki`(앱 로그), `sbom` | documents·audit·sbom은 버전 보관 |
+| `schedule.tf` | 평일 근무시간 스케줄: 노드 ASG 예약 조정, Aurora 클러스터·시연 EC2 시작·중지 | `enable_work_hours_schedule`(기본 true) |
+| `irsa.tf` | 파드별 IAM 역할: 에이전트(Bedrock Haiku 5.5만), 백엔드(SQS·S3·감사 로그), 동기화(S3), Elasticsearch 스냅샷(S3), Grafana(CloudWatch 지표), 네임스페이스별 비밀 값 읽기, EBS CSI, Jenkins 푸시(ECR·SBOM) | 아래 "네임스페이스와 서비스 계정" |
+| `aurora.tf` | Aurora PostgreSQL 16.16(pgvector), db.t4g.medium 3개: writer(a)·reader(b)·reader(c). 저장소는 3개 영역 자동 복제, writer가 죽으면 reader가 승격 | 비밀번호는 RDS가 Secrets Manager에 자동 생성. 주소는 비밀 값 `db-endpoints`(`host_writer`, `host_reader`) |
+| `s3.tf` | `documents`(첨부 파일·메일 원문), `mirror`(중앙 묶음 임시), `audit`(앱 감사 로그), `es-snapshots`(Elasticsearch 스냅샷, 30일), `sbom` | documents·audit·sbom은 버전 보관 |
 | `messaging.tf` | SQS(PR 등록 이벤트 + DLQ) | 로그인은 고객사 SSO(시연 Keycloak), 메일은 고객사 메일 시스템(시연 EC2 메일 서버). Cognito·SES 없음 |
 | `platform.tf` | ECR(backend, frontend, agent, mirror, erp-adapter, crawler), 비밀 값 자리(erp, central, web-search, slack, slack-deploy), Grafana 관리자 비밀 값(`grafana-admin`, 무작위 비밀번호), 예산(240 USD), PriorityClass 2개 | `mirror` = 동기화 작업 |
 | `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할. 사전 점검만 권한 목록용 추적·Access Analyzer 역할(`create_precheck_trail`, `precheck_trail.tf`) | IAM 권한 없으면 버킷만 |
 
-클러스터 안에서 도는 것(앱 매니페스트는 이 레포 밖, Argo CD로 배포): 웹·백엔드(React·Spring Boot), 에이전트(Python·LangGraph), ERP 어댑터(온프레미스와 통신하는 유일한 서비스), Redis(파드 1개, 영구 저장 없음), 웹 탐색, 동기화 작업(`mirror`), Jenkins, Argo CD, 관측(Fluent Bit·Loki·Grafana·Phoenix), 점검(Falco·Trivy Operator).
+클러스터 안에서 도는 것(앱 매니페스트는 이 레포 밖, Argo CD로 배포): 웹·백엔드(React·Spring Boot), 에이전트(Python·LangGraph), ERP 어댑터(온프레미스와 통신하는 유일한 서비스), Redis(파드 1개, 영구 저장 없음), 웹 탐색, 동기화 작업(`mirror`), Jenkins, Argo CD, 관측(Fluent Bit·Elasticsearch·Kibana·Grafana·Phoenix), 점검(Falco·Trivy Operator).
 테이블은 여기서 만들지 않는다. 사내 DB 스키마는 BE 레포 마이그레이션이 만든다.
 
 ## 처음 시작하는 순서
 
-날짜별 점검표는 [docs/runbook.md](docs/runbook.md), 사전 점검(12/22)은 [docs/precheck.md](docs/precheck.md), 신청서 v15와 맞춰 볼 사용량 표는 [docs/cost-check.md](docs/cost-check.md), 노드 패치 주기는 [docs/node-patching.md](docs/node-patching.md)에 있다.
+날짜별 점검표는 [docs/runbook.md](docs/runbook.md), 사전 점검(12/22)은 [docs/precheck.md](docs/precheck.md), 신청서 v16과 맞춰 볼 사용량 표는 [docs/cost-check.md](docs/cost-check.md), 노드 패치 주기는 [docs/node-patching.md](docs/node-patching.md)에 있다.
 
 **사전 점검(개인 계정)과 본 배포(교육용 계정)는 같은 코드·같은 스크립트로 한다.** 환경마다 설정 파일만 다르다(예시만 커밋).
 
@@ -69,11 +69,11 @@ make precheck-leftovers  ENV=<환경>   # 99 사전 점검 추적·역할 지우
 
 | 네임스페이스 | 워크로드 | 서비스 계정 → AWS 권한 | 비밀 값(secret-reader) |
 |---|---|---|---|
-| `venfit-app` | 웹·백엔드, 동기화 작업, 이벤트 처리기, 스케줄러 | `backend`·`event-handler`·`scheduler` → SQS, S3 documents, audit(쓰기만) / `mirror` → S3 mirror | `central`, RDS 관리자 비밀 값 |
+| `venfit-app` | 웹·백엔드, 동기화 작업, 이벤트 처리기, 스케줄러 | `backend`·`event-handler`·`scheduler` → SQS, S3 documents, audit(쓰기만) / `mirror` → S3 mirror | `central`, DB 관리자 비밀 값, `db-endpoints` |
 | `venfit-erp` | ERP 어댑터 | 없음 | `erp` |
 | `venfit-agent` | 에이전트, Redis | `agent` → Bedrock | 없음 |
 | `venfit-crawl` | 웹 탐색 | 없음 | `web-search` |
-| `observability` | Fluent Bit, Loki, Grafana, Phoenix, Falco, Trivy Operator | `loki` → S3 loki / `grafana` → CloudWatch 지표 읽기 | `slack`, `grafana-admin` |
+| `observability` | Fluent Bit, Elasticsearch·Kibana(ECK), Grafana, Phoenix, Falco, Trivy Operator | `elasticsearch` → S3 es-snapshots / `grafana` → CloudWatch 지표 읽기 | `slack`, `grafana-admin` |
 | `cicd` | Jenkins | `jenkins-push` → 앱 ECR 푸시, S3 sbom(쓰기만) | — |
 
 - v2.0 그림의 "관측" 네임스페이스는 쿠버네티스 이름 규칙(영문 소문자) 때문에 `observability`로 쓴다.
@@ -96,8 +96,8 @@ make precheck-leftovers  ENV=<환경>   # 99 사전 점검 추적·역할 지우
   ```
   `ClusterSecretStore`는 쓰지 않는다.
 - **네트워크 정책:** VPC CNI의 네트워크 정책 기능을 켰다. 정책(`NetworkPolicy`)은 앱 배포 설정에서 만든다. 기준: 네임스페이스마다 기본 거부, 온프레미스 대역(`onprem_cidr`)으로는 `venfit-erp`만, `venfit-crawl`은 VPC 내부·온프레미스·메타데이터 주소(169.254.169.254) 차단.
-- 앱 로그는 CloudWatch가 아니라 Loki(S3 `loki` 버킷, 30일 뒤 삭제)에 둔다. CloudWatch에는 AWS 로그(VPC 흐름 로그, EKS 제어부, CloudTrail)만 쌓는다.
-- Phoenix 추적 기록은 RDS 안 별도 DB에 둔다(앱 마이그레이션).
+- 앱 로그는 CloudWatch가 아니라 클러스터 안 Elasticsearch(ECK 3노드, 영역마다 1, 30일)에 둔다. 스냅샷은 S3 `es-snapshots`(30일). ES는 업체 검색(BM25 + 벡터)도 맡고, 원본은 Aurora라 다시 만들 수 있는 사본이다. ECK 오퍼레이터는 이 레포(`eks_addons.tf`, `elastic-system`), Elasticsearch·Kibana는 venfit-deploy가 배포한다. CloudWatch에는 AWS 로그(VPC 흐름 로그, EKS 제어부, CloudTrail)만 쌓는다.
+- Phoenix 추적 기록은 Aurora 안 별도 DB에 둔다(앱 마이그레이션).
 
 ## 배포 흐름과 클러스터 도구
 
@@ -147,7 +147,7 @@ make precheck-leftovers  ENV=<환경>   # 99 사전 점검 추적·역할 지우
 |---|---|---|
 | CloudTrail | 다중 리전 트레일, 관리 이벤트만. S3(`venfit-customer-a-cloudtrail-<계정>`, 1년)에 보관하고 CloudWatch Logs(`/venfit-customer-a/cloudtrail`, 30일)에도 보낸다. 로그 파일 무결성 검증 켬 | `enable_cloudtrail`, `cloudtrail_s3_retention_days` |
 | GuardDuty | 위협 탐지. 보호 기능은 계정 기본값을 따른다 | `enable_guardduty` |
-| AWS Backup | RDS를 평일 12:00(KST)에 백업, 7일 보관. 보관소 잠금(거버넌스 모드)으로 보관 기간 안에는 지울 수 없다 | `enable_backup`, `backup_retention_days` |
+| AWS Backup | Aurora 클러스터를 평일 12:00(KST)에 백업, 7일 보관. 보관소 잠금(거버넌스 모드)으로 보관 기간 안에는 지울 수 없다 | `enable_backup`, `backup_retention_days` |
 | VPC 흐름 로그 | 모든 트래픽, 10분 단위 → CloudWatch Logs(30일) | `enable_flow_logs` |
 | EKS 제어부 로그 | audit·api·authenticator → CloudWatch Logs(30일) | `log_retention_days` |
 
@@ -162,12 +162,12 @@ make precheck-leftovers  ENV=<환경>   # 99 사전 점검 추적·역할 지우
 
 | 무엇 | 기간 | 어디서 정하나 |
 |---|---|---|
-| 운영 로그: CloudWatch Logs(흐름 로그, EKS 제어부, CloudTrail 사본), 앱 로그(Loki) | 30일 | `log_retention_days`, `loki_s3_retention_days` |
+| 운영 로그: CloudWatch Logs(흐름 로그, EKS 제어부, CloudTrail 사본), 앱 로그(Elasticsearch) | 30일 | `log_retention_days`, ES 수명 주기(venfit-deploy), 스냅샷 `es_snapshot_retention_days` |
 | 감사·보안 로그: CloudTrail S3, 앱 감사 로그 S3(`audit`) | 1년 | `cloudtrail_s3_retention_days`, `audit_retention_days` |
-| RDS 자동 백업(시점 복구) | 7일 | `rds.tf`, AWS Backup은 `backup_retention_days` |
+| Aurora 자동 백업(시점 복구) | 7일 | `aurora.tf`, AWS Backup은 `backup_retention_days` |
 
 - 감사·보안 로그 버킷은 버킷 정책으로 **앱 역할(IRSA 역할 전부)의 삭제·수명 주기·버킷 정책 변경을 명시적으로 거부**한다. 지우는 것은 수명 주기(1년)뿐이다.
-- 복구 목표: RTO 4시간, RPO 1시간. RDS 자동 백업은 5분 단위로 트랜잭션 로그를 남기므로 시점 복구로 RPO 1시간을 맞춘다. 복구 절차(새 인스턴스로 시점 복구 → 앱 연결 주소 변경)는 사람이 한다.
+- 복구 목표: RTO 4시간, RPO 1시간. Aurora는 연속 백업으로 시점 복구가 되므로 RPO 1시간을 맞춘다. 영역 장애는 reader 승격(30초 안팎)으로 넘긴다. 데이터 손상 복구(새 클러스터로 시점 복구 → 앱 연결 주소 변경)는 사람이 한다.
 
 나중 작업(이 레포에서 하지 않음): 쿠버네티스 NetworkPolicy. 외부로는 공공데이터포털(국세청 사업자 조회)만 열고, 온프레미스 대역(`onprem_cidr`)은 ERP 어댑터(`venfit-erp`)만 나가게 한다. VPC CNI의 NetworkPolicy 기능은 이미 켜 두었다.
 
@@ -235,16 +235,16 @@ EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
 ## 운영 시간
 
 - AWS 사용 기간은 **1/12(화)~1/22(금)**이다. 1/23(토)에 전부 삭제한다. 그 전 개발과 E2E는 각자 노트북에서 docker compose로 한다.
-- 노드, RDS, 시연 EC2는 **평일 09:00~18:00(Asia/Seoul)에만** 켠다. 밤·주말에는 노드 0대, RDS 중지, 시연 EC2 중지.
+- 노드, Aurora 클러스터, 시연 EC2는 **평일 09:00~18:00(Asia/Seoul)에만** 켠다. 밤·주말에는 노드 0대, Aurora 중지, 시연 EC2 중지.
   - 노드: 평일 08:50 desired 6, 18:00 desired 0 (ASG 예약 조정)
-  - RDS·시연 EC2: 평일 08:40 시작, 18:00 중지 (EventBridge Scheduler)
+  - Aurora(클러스터 단위)·시연 EC2: 평일 08:40 시작, 18:00 중지 (EventBridge Scheduler)
 - EKS 컨트롤 플레인, NAT 3개, ALB, VPN은 1/12~1/22 동안 계속 켜 둔다.
 - 이 기간에는 평일 공휴일이 없다. 하루를 통째로 쉬면 아침에 사람이 끈다.
   ```
   aws autoscaling set-desired-capacity --auto-scaling-group-name <ASG 이름> --desired-capacity 0
-  aws rds stop-db-instance --db-instance-identifier venfit-customer-a-db
+  aws rds stop-db-cluster --db-cluster-identifier venfit-customer-a-db
   ```
-- 중지한 RDS는 7일이 지나면 AWS가 자동으로 다시 켠다. 기간이 11일이라 평일 스케줄이 돌면 문제없다.
+- 중지한 Aurora 클러스터는 7일이 지나면 AWS가 자동으로 다시 켠다. 기간이 11일이라 평일 스케줄이 돌면 문제없다.
 
 ### 3개 영역 이중화 (처음부터 켬)
 
@@ -254,10 +254,11 @@ EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
 |---|---|---|
 | 노드 | t3.large 6대, 영역마다 2대. 영역 하나가 멈추면 남은 4대가 전부를 받는다 | `node_desired` |
 | NAT | 영역마다 1개(3개, 공인 IP도 3개). 각 영역은 자기 NAT로 나간다 | `nat_per_az = false`(a에 1개) |
-| RDS | Multi-AZ(다른 영역에 대기 DB, 장애 때 자동 전환) | `rds_multi_az = false`(단일 AZ) |
+| DB | Aurora writer(a) + reader(b, c). writer가 죽으면 reader가 30초 안팎에 승격. 저장소는 3개 영역 자동 복제 | `db_reader_count = 0`(writer 하나) |
+| 검색·로그 | Elasticsearch 3노드(영역마다 1, 복제본 1개). venfit-deploy | - |
 
 - 끄는 변수는 사전 점검이나 비용 절감 때만 쓴다. 본 배포는 기본값(켬) 그대로 둔다.
-- `terraform output ha_status`로 NAT 개수(3), RDS Multi-AZ(true), 노드 구매 방식·수(6), 노드 서브넷(영역마다 1개)을 확인한다.
+- `terraform output ha_status`로 NAT 개수(3), Aurora 인스턴스 영역(a·b·c), 노드 구매 방식·수(6), 노드 서브넷(영역마다 1개)을 확인한다.
 
 미리 확인 (계정을 받으면, `scripts/precheck/00_preflight.sh`)
 - 온디맨드 vCPU 한도 16 이상: 노드 6대 × 2 vCPU = 12 + 시연 EC2 2 = 14. Service Quotas의 "Running On-Demand Standard instances".
@@ -277,16 +278,20 @@ EC2 셸이 필요하면 `aws ssm start-session --target $ID`.
 ### 장애 전환 시험 (1/12~1/16 중, 사람이 실행)
 
 1. 한 영역(예: a)의 노드 2대를 비운다: `kubectl drain <노드> --ignore-daemonsets --delete-emptydir-data`
-2. RDS를 대기 DB로 넘긴다: `aws rds reboot-db-instance --db-instance-identifier venfit-customer-a-db --force-failover`
+2. Aurora writer를 reader로 넘긴다: `aws rds failover-db-cluster --db-cluster-identifier venfit-customer-a-db` (30초 안팎에 화면이 이어지는지 본다)
 3. 남은 두 영역만으로 화면과 에이전트가 도는지 확인한 뒤 `kubectl uncordon <노드>`.
 4. 걸린 시간(파드 재배치, DB 전환)을 적어 둔다. 복구 목표는 RTO 4시간, RPO 1시간이다.
 
 ### 앱 팀에 전달할 것
 
+- **DB 주소 두 개(Aurora).** 비밀 값 `venfit-customer-a/db-endpoints`의 `host_writer`, `host_reader`(비밀번호는 RDS 관리 비밀 값).
+  - 쓰기·트랜잭션은 writer 주소를 쓴다. 읽기 전용 조회(목록, 대시보드, 보고서)는 reader 주소를 쓴다. Spring은 `@Transactional(readOnly = true)`로 나눈다. 1단계(1/12)는 writer 주소만 써도 된다.
+  - writer가 바뀔 때 몇 초 동안 연결이 끊긴다. 재연결·재시도를 넣고 JVM DNS 캐시 TTL을 짧게(예: 5초) 둔다.
+- **업체 검색 인덱스(2단계, 1/12~1/16, 검색 담당).** Elasticsearch(`observability`)에 `ngram`(2~3) 분석기와 `nori`, BM25 필드, `dense_vector`(256차원) kNN을 둔다. 동기화 작업이 Aurora 변경분을 ES에도 넣는다. 늦으면 검색은 기존 방식으로 둔다.
 - 앱 배포 설정은 [venfit-deploy](https://github.com/refactory-lgcns6th/venfit-deploy)의 `apps/<앱>/`에 둔다. 이 레포의 이름(네임스페이스, IRSA 역할, 비밀 값, PriorityClass, gp3)을 그대로 쓴다.
 - **모든 파드에 requests/limits와 `priorityClassName`을 단다.** PriorityClass는 `install_k8s_addons = true`일 때 이 레포가 만든다.
   - `venfit-business`: 웹·백엔드, 에이전트, ERP 어댑터, 동기화(`mirror`), Redis
-  - `venfit-platform`: Jenkins, Argo CD, 관측(Fluent Bit·Loki·Grafana·Phoenix), 점검(Falco·Trivy Operator)
+  - `venfit-platform`: Jenkins, Argo CD, 관측(Fluent Bit·Elasticsearch·Kibana·Grafana·Phoenix), 점검(Falco·Trivy Operator)
 - 웹·백엔드·에이전트는 `topology.kubernetes.io/zone` 기준 `topologySpreadConstraints`로 영역에 나눈다(영역 하나가 멈춰도 남게).
 - **업무 파드에는 라벨 `venfit.io/tier: business`를 단다.** Jenkins가 이 라벨로 업무 서비스와 다른 노드에 뜬다(podAntiAffinity, 이 레포가 설정).
 - Redis는 클러스터 안 파드 1개, 영구 저장 없음.
@@ -315,14 +320,14 @@ PR마다 `terraform fmt`, `validate`, `tflint`와 보안 설정 검사(Trivy 0.7
 
 ## 비용
 
-- 기준: **사용 신청서 v15, 239.30 USD**(1/12~1/22). 운영 시간 규칙을 지켜야 이 금액에 맞는다. 사용량 표는 [docs/cost-check.md](docs/cost-check.md).
-  - 평일 09:00~18:00에만: 노드 6대, RDS(Multi-AZ), 시연 EC2 (`schedule.tf`가 자동으로 켜고 끈다)
+- 기준: **사용 신청서 v16, 264.44 USD**(1/12~1/22. v15보다 +25.14: Aurora 3개, ES 디스크, RDS 뺌). 운영 시간 규칙을 지켜야 이 금액에 맞는다. 사용량 표는 [docs/cost-check.md](docs/cost-check.md).
+  - 평일 09:00~18:00에만: 노드 6대, Aurora db.t4g.medium 3개, 시연 EC2 (`schedule.tf`가 자동으로 켜고 끈다)
   - 1/12~1/22 동안 계속: EKS 컨트롤 플레인(1.35, 표준 지원 0.10 USD/시간), NAT 3개, 내부 ALB, Site-to-Site VPN
   - 노드는 1/12~1/15 Spot, 1/16~1/22 온디맨드
   - 1/23에 전체 삭제한다
-- 사전 점검(12/22)은 팀원 개인 계정에서 하루만 만들고 같은 날 지운다(약 7~10 USD, v15와 별도). [docs/precheck.md](docs/precheck.md)
-- 월 예산 경보: `budget_limit_usd`(기본 240 USD, 신청서 v15). 실제 80%, 예측 100%를 넘으면 `budget_emails`로 메일이 간다.
-- 보관: 운영 로그 30일(CloudWatch `log_retention_days`, Loki), 감사·보안 로그 1년(S3, 앱 역할 삭제 거부). 위 "보안 · 복구 · 보존" 참고.
+- 사전 점검(12/22)은 팀원 개인 계정에서 하루만 만들고 같은 날 지운다(약 7~10 USD, 신청서와 별도). [docs/precheck.md](docs/precheck.md)
+- 월 예산 경보: `budget_limit_usd`(기본 270 USD, 신청서 v16). 실제 80%, 예측 100%를 넘으면 `budget_emails`로 메일이 간다.
+- 보관: 운영 로그 30일(CloudWatch `log_retention_days`, Elasticsearch), 감사·보안 로그 1년(S3, 앱 역할 삭제 거부). 위 "보안 · 복구 · 보존" 참고.
 - **서비스별 실제 비용 재기:** 주요 자원에 `Component` 태그를 붙였다.
 
   | 값 | 자원 |
@@ -332,9 +337,9 @@ PR마다 `terraform fmt`, `validate`, `tflint`와 보안 설정 검사(Trivy 0.7
   | `nat` | NAT 게이트웨이 3개와 그 EIP |
   | `alb` | ALB 컨트롤러가 만드는 ALB·대상 그룹(`defaultTags`) |
   | `vpn` | 가상 프라이빗 게이트웨이, 고객 게이트웨이, VPN 연결 |
-  | `rds` | RDS, DB 보안 그룹 |
+  | `rds` | Aurora 클러스터·인스턴스 3개, DB 보안 그룹, `db-endpoints` 비밀 값 |
   | `demo-onprem` | 시연용 VPC, EIP, EC2와 그 디스크 |
-  | `storage` | S3 앱 버킷(documents, mirror, audit, loki), Secrets Manager, gp3 볼륨 |
+  | `storage` | S3 앱 버킷(documents, mirror, audit, es-snapshots), Secrets Manager, gp3 볼륨 |
   | `ci` | ECR(앱 이미지), S3 `sbom`, Jenkins 볼륨(StorageClass `gp3-ci`) |
   | `messaging` | SQS |
   | `bedrock` | 애플리케이션 추론 프로필(모델별 Bedrock 호출 비용. 태그 `Model`로 모델 구분) |

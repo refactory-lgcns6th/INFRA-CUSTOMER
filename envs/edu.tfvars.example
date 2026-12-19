@@ -10,7 +10,7 @@ budget_emails = ["TODO(사람)"]
 # TODO(사람): kubectl 접속을 허용할 팀 공인 IP 목록(각 /32). https://checkip.amazonaws.com
 eks_public_endpoint_cidrs = ["TODO(사람)/32"]
 
-budget_limit_usd   = 240 # 신청서 v15 239.30 USD
+budget_limit_usd   = 270 # 신청서 v16 264.44 USD
 install_k8s_addons = true
 
 # 1/12~1/15 SPOT. 1/15(금) 18:00 노드가 0대가 된 뒤 ON_DEMAND로 바꿔 apply (README "Spot → 온디맨드 전환")

@@ -1,0 +1,30 @@
+# Aurora writer·reader 주소에 닿는지 본다(pg_isready: 비밀번호 없이 접속 가능 여부만). 둘 다 "accepting connections"면 통과.
+# 노드 보안 그룹 -> DB 보안 그룹 5432 규칙과 DB 서브넷 3개 영역을 함께 확인한다.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: precheck-db-reach
+  namespace: venfit-app
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 70 # 이미지의 postgres 사용자
+    runAsGroup: 70
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: reach
+      image: public.ecr.aws/docker/library/postgres:16.11-alpine
+      command: ["/bin/sh", "-c"]
+      args:
+        - |
+          for h in "__DB_WRITER__" "__DB_READER__"; do
+            if pg_isready -h "$h" -p 5432 -t 10; then echo "DB_OK $h"; else echo "DB_FAIL $h"; fi
+          done
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {cpu: 100m, memory: 64Mi}

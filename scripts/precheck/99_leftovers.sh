@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 99. 사전 점검 추적·Access Analyzer 역할 지우기(bootstrap) + 남은 유료 자원 찾기(조회만). 남은 게 있으면 목록과 지우는 명령을 출력한다. 지우는 것은 사람이 한다.
-# 대상: NAT, EIP, EBS 볼륨, 로드 밸런서, VPN 연결, RDS 인스턴스·스냅샷, 로그 그룹, ECR 저장소, S3 버킷(state 버킷 포함), 비밀 값
+# 대상: NAT, EIP, EBS 볼륨, 로드 밸런서, VPN 연결, Aurora 클러스터·인스턴스·스냅샷, 로그 그룹, ECR 저장소, S3 버킷(state 버킷 포함), 비밀 값
 #
 # 사용: AWS_PROFILE=<프로필> scripts/precheck/99_leftovers.sh [--env precheck|edu] [--dry-run] [--yes]
 # shellcheck source=scripts/precheck/lib.sh
@@ -46,7 +46,11 @@ show "로드 밸런서" "$(query aws elbv2 describe-load-balancers --query 'Load
   "aws elbv2 delete-load-balancer --load-balancer-arn %s"
 show "VPN 연결" "$(query aws ec2 describe-vpn-connections --filters "Name=state,Values=pending,available" --query 'VpnConnections[].VpnConnectionId' --output text)" \
   "aws ec2 delete-vpn-connection --vpn-connection-id %s"
-show "RDS 인스턴스" "$(query aws rds describe-db-instances --query "DBInstances[?starts_with(DBInstanceIdentifier, '${P}')].DBInstanceIdentifier" --output text)" \
+show "Aurora 클러스터" "$(query aws rds describe-db-clusters --query "DBClusters[?starts_with(DBClusterIdentifier, '${P}')].DBClusterIdentifier" --output text)" \
+  "aws rds modify-db-cluster --db-cluster-identifier %s --no-deletion-protection --apply-immediately; 인스턴스를 먼저 지운 뒤 aws rds delete-db-cluster --db-cluster-identifier %s --skip-final-snapshot"
+show "Aurora 스냅샷(수동)" "$(query aws rds describe-db-cluster-snapshots --snapshot-type manual --query "DBClusterSnapshots[?starts_with(DBClusterSnapshotIdentifier, '${P}')].DBClusterSnapshotIdentifier" --output text)" \
+  "aws rds delete-db-cluster-snapshot --db-cluster-snapshot-identifier %s"
+show "RDS 인스턴스(Aurora 포함)" "$(query aws rds describe-db-instances --query "DBInstances[?starts_with(DBInstanceIdentifier, '${P}')].DBInstanceIdentifier" --output text)" \
   "aws rds delete-db-instance --db-instance-identifier %s --skip-final-snapshot"
 show "RDS 스냅샷(수동)" "$(query aws rds describe-db-snapshots --snapshot-type manual --query "DBSnapshots[?starts_with(DBSnapshotIdentifier, '${P}')].DBSnapshotIdentifier" --output text)" \
   "aws rds delete-db-snapshot --db-snapshot-identifier %s"
